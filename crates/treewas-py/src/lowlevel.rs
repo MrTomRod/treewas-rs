@@ -291,16 +291,18 @@ fn delimiter(d: Option<String>) -> PyResult<Option<u8>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, transpose=false, delimiter_=None))]
+#[pyo3(signature = (path, transpose=false, delimiter_=None, id_column=None))]
 pub fn read_snps<'py>(
     py: Python<'py>,
     path: std::path::PathBuf,
     transpose: bool,
     delimiter_: Option<String>,
+    id_column: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<(Bound<'py, PyAny>, Vec<String>, Vec<String>)> {
     let opts = SnpReadOptions {
         delimiter: delimiter(delimiter_)?,
         transpose,
+        id_column: selector(id_column)?,
     };
     let m = py
         .detach(|| treewas::io::read_snp_matrix(&path, &opts))

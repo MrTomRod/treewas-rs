@@ -507,14 +507,18 @@ def read_snps(
     *,
     transpose: bool = False,
     delimiter: Optional[str] = None,
+    id_column: Union[int, str, None] = None,
 ) -> SnpTable:
-    """Read a genotype matrix from a TSV/CSV file (optionally ``.gz``).
+    """Read a genotype matrix from a TSV/CSV (optionally ``.gz``) or Parquet
+    (``.parquet``/``.pq``) file.
 
     The file has individuals in rows and loci in columns (``transpose=True``
     for the opposite).  Values are 0/1; ``NA``, ``NaN``, empty, ``.``, ``-``
-    and ``?`` are missing.
+    and ``?`` (or Parquet nulls) are missing.  ``id_column`` selects the row
+    id column by header/column name or 0-based position (default: pandas index
+    column in Parquet, else the first column).
     """
-    a, rows, cols = _treewas.read_snps(os.fspath(path), transpose, delimiter)
+    a, rows, cols = _treewas.read_snps(os.fspath(path), transpose, delimiter, id_column)
     if (a == 2).any():
         f = a.astype(np.float32)
         f[a == 2] = np.nan
@@ -530,11 +534,13 @@ def read_phen(
     delimiter: Optional[str] = None,
     header: Optional[bool] = None,
 ) -> dict[str, Union[float, str, None]]:
-    """Read a phenotype table into ``{individual: value}``.
+    """Read a phenotype table (TSV/CSV, optionally ``.gz``, or Parquet) into
+    ``{individual: value}``.
 
     Values are floats if every non-missing value is numeric, else strings;
     missing values are ``None``.  ``column`` / ``id_column`` select columns
-    by header name or 0-based position (default: id first, value second).
+    by header name or 0-based position (default: pandas index column in
+    Parquet, else id first, value second).
     """
     names, numeric, raw = _treewas.read_phen(
         os.fspath(path), column, id_column, delimiter, header

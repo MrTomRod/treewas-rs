@@ -91,6 +91,7 @@ def read_snps(
     path: str,
     transpose: bool = ...,
     delimiter_: Optional[str] = ...,
+    id_column: int | str | None = ...,
 ) -> tuple[npt.NDArray[np.uint8], list[str], list[str]]: ...
 def read_phen(
     path: str,

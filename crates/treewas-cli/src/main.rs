@@ -94,11 +94,11 @@ enum TransformArg {
 
 #[derive(Args, Debug)]
 struct RunArgs {
-    /// Genotype matrix (TSV/CSV, optionally .gz): individuals in rows, loci in
-    /// columns, values 0/1/NA (see --transpose).
+    /// Genotype matrix (TSV/CSV, optionally .gz, or Parquet .parquet/.pq):
+    /// individuals in rows, loci in columns, values 0/1/NA (see --transpose).
     #[arg(long)]
     snps: PathBuf,
-    /// Phenotype table (id, value), TSV/CSV.
+    /// Phenotype table (id, value), TSV/CSV (optionally .gz) or Parquet.
     #[arg(long)]
     phen: PathBuf,
     /// Newick tree whose tip labels are the individual ids.
@@ -111,10 +111,15 @@ struct RunArgs {
     /// The genotype file has loci in rows and individuals in columns.
     #[arg(long)]
     transpose: bool,
+    /// Genotype row id column, by header/column name or 0-based index
+    /// (default: pandas index column in Parquet, else first column).
+    #[arg(long)]
+    snps_id_column: Option<String>,
     /// Phenotype column, by header name or 0-based index (multi-column files).
     #[arg(long)]
     phen_column: Option<String>,
-    /// Phenotype id column, by header name or 0-based index (default: first).
+    /// Phenotype id column, by header name or 0-based index
+    /// (default: pandas index column in Parquet, else first column).
     #[arg(long)]
     phen_id_column: Option<String>,
 
@@ -606,6 +611,11 @@ fn summary(
 
 fn run(a: RunArgs) -> Result<(), String> {
     let t0 = std::time::Instant::now();
+    if let Some(n) = a.threads.filter(|&n| n > 0) {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build_global();
+    }
     let opts = build_options(&a)?;
     let out =
         OutPaths::new(&a.out).map_err(|e| format!("cannot create {}: {e}", a.out.display()))?;
@@ -614,6 +624,7 @@ fn run(a: RunArgs) -> Result<(), String> {
         &a.snps,
         &SnpReadOptions {
             transpose: a.transpose,
+            id_column: a.snps_id_column.as_deref().map(parse_selector),
             ..Default::default()
         },
     )

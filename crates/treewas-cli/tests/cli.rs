@@ -405,3 +405,134 @@ fn single_number_n_subs_is_a_one_class_distribution() {
     let s = json(&out.join("summary.json"));
     assert_eq!(s["data"]["n_subs"]["counts"], serde_json::json!([3]));
 }
+
+#[cfg(feature = "parquet")]
+#[test]
+fn parquet_inputs_match_tsv_run_identically() {
+    use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray, UInt8Array};
+    use arrow_schema::{DataType, Field, Schema};
+    use parquet::arrow::ArrowWriter;
+    use std::sync::Arc;
+    use treewas::io::{PhenotypeReadOptions, SnpReadOptions, read_phenotype, read_snp_matrix};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let d = datasets().join("small_binary");
+    let snps = read_snp_matrix(d.join("snps.tsv"), &SnpReadOptions::default()).unwrap();
+    let phen = read_phenotype(d.join("phen.tsv"), &PhenotypeReadOptions::default()).unwrap();
+
+    // Write wide SNPs parquet
+    let wide_path = tmp.path().join("snps_wide.parquet");
+    {
+        let mut fields = vec![Field::new("id", DataType::Utf8, false)];
+        let mut cols: Vec<ArrayRef> = vec![Arc::new(StringArray::from(snps.row_names().to_vec()))];
+        for (j, name) in snps.col_names().iter().enumerate() {
+            fields.push(Field::new(name, DataType::UInt8, false));
+            cols.push(Arc::new(UInt8Array::from(snps.col(j).to_vec())));
+        }
+        let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), cols).unwrap();
+        let mut w = ArrowWriter::try_new(
+            std::fs::File::create(&wide_path).unwrap(),
+            batch.schema(),
+            None,
+        )
+        .unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+    }
+
+    // Write transposed SNPs parquet
+    let tr_path = tmp.path().join("snps_tr.pq");
+    {
+        let mut fields = vec![Field::new("locus", DataType::Utf8, false)];
+        let mut cols: Vec<ArrayRef> = vec![Arc::new(StringArray::from(snps.col_names().to_vec()))];
+        for (i, name) in snps.row_names().iter().enumerate() {
+            fields.push(Field::new(name, DataType::UInt8, false));
+            cols.push(Arc::new(UInt8Array::from(snps.row(i))));
+        }
+        let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), cols).unwrap();
+        let mut w = ArrowWriter::try_new(
+            std::fs::File::create(&tr_path).unwrap(),
+            batch.schema(),
+            None,
+        )
+        .unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+    }
+
+    // Write phenotype parquet
+    let phen_path = tmp.path().join("phen.parquet");
+    {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Utf8, false),
+            Field::new("phen", DataType::Float64, true),
+        ]));
+        let vals: Vec<Option<f64>> = (0..phen.len()).map(|i| phen.value(i)).collect();
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(StringArray::from(phen.names().to_vec())) as ArrayRef,
+                Arc::new(Float64Array::from(vals)),
+            ],
+        )
+        .unwrap();
+        let mut w = ArrowWriter::try_new(
+            std::fs::File::create(&phen_path).unwrap(),
+            batch.schema(),
+            None,
+        )
+        .unwrap();
+        w.write(&batch).unwrap();
+        w.close().unwrap();
+    }
+
+    let out_tsv = tmp.path().join("tsv/");
+    cmd("small_binary", &out_tsv).assert().success();
+
+    let out_wide = tmp.path().join("wide/");
+    Command::cargo_bin("treewas")
+        .unwrap()
+        .arg("run")
+        .arg("--snps")
+        .arg(&wide_path)
+        .arg("--phen")
+        .arg(&phen_path)
+        .arg("--tree")
+        .arg(d.join("tree.nwk"))
+        .arg("--out")
+        .arg(&out_wide)
+        .args(["--seed", "1", "-q"])
+        .assert()
+        .success();
+
+    let out_tr = tmp.path().join("tr/");
+    Command::cargo_bin("treewas")
+        .unwrap()
+        .arg("run")
+        .arg("--snps")
+        .arg(&tr_path)
+        .arg("--transpose")
+        .arg("--phen")
+        .arg(&phen_path)
+        .arg("--tree")
+        .arg(d.join("tree.nwk"))
+        .arg("--out")
+        .arg(&out_tr)
+        .args(["--seed", "1", "-q"])
+        .assert()
+        .success();
+
+    for f in ["loci.tsv", "significant.tsv", "phen_rec.tsv", "tree.nwk"] {
+        let want = std::fs::read(out_tsv.join(f)).unwrap();
+        assert_eq!(
+            std::fs::read(out_wide.join(f)).unwrap(),
+            want,
+            "wide parquet {f} differs from TSV"
+        );
+        assert_eq!(
+            std::fs::read(out_tr.join(f)).unwrap(),
+            want,
+            "transposed parquet {f} differs from TSV"
+        );
+    }
+}
