@@ -13,15 +13,30 @@ reference R statistically and through its downstream computations (see `FIXTURES
 
 ## Build the images
 
-The build copies two untracked inputs from `ref/` (gitignored), which must exist first:
+The build inputs are self-contained after cloning with submodules:
 
 ```sh
-mkdir -p ref/vendor-src
-git clone https://github.com/caitiecollins/treeWAS ref/treeWAS && git -C ref/treeWAS checkout f44fe94   # upstream treeWAS 1.0
-curl -L -o ref/vendor-src/phangorn_2.12.1.tar.gz https://cran.r-project.org/src/contrib/Archive/phangorn/phangorn_2.12.1.tar.gz
+git clone --recurse-submodules <this repository>      # or, in an existing clone: git submodule update --init
 ```
 
-(The other sources in `ref/vendor-src/`, ape, phytools and R itself, are only for reading the R code, not for the build.)
+The pinned sources (all upstream, pristine, see [`NOTICE`](../NOTICE) for the licences):
+
+| submodule | repository | pinned | corresponds to |
+|---|---|---|---|
+| `vendor/treeWAS` | https://github.com/caitiecollins/treeWAS (authors) | `f44fe94e394d955e5b68c3e68b4a82c5b105f1c5` | treeWAS 1.0 head used for all fixtures; copied into the image by `Containerfile` |
+| `vendor/phangorn` | https://github.com/cran/phangorn (read-only CRAN mirror; authors' repo: https://github.com/KlausVigo/phangorn) | `1deb35d9618688613e0947eff6521e3334005f7c` (tag `2.12.1`) | phangorn 2.12.1, **byte-identical** to the CRAN tarball; patched and installed by `Containerfile.reference` |
+| `vendor/ape` | https://github.com/emmanuelparadis/ape (authors) | `247cc1fb533ce31a8dad11c5ed24d5df838bc407` ("update for v. 5.8-1") | ape 5.8-1: every source file (`R/`, `src/`, `man/`, `NAMESPACE`, `NEWS`, `vignettes/`, ...) identical to the CRAN tarball; the differences are build artefacts only (`build/`, `MD5`, built `inst/doc`, gzip-compressed `data/*.csv`/`*.txt`, extra `DESCRIPTION` fields from `R CMD build`) and repository files (`.github`, `.gitignore`, `.Rbuildignore`) |
+| `vendor/phytools` | https://github.com/liamrevell/phytools (authors) | `c631d7e1410c3c2a0e8b7af6a037cdd76b3caf3b` (Version 2.5-2, "various small updates for CRAN submission") | phytools 2.5-2: all of `R/`, `man/`, `data/`, `inst/`, `NAMESPACE` identical to the CRAN tarball after line-ending normalisation (the CRAN files have CRLF, the repository LF); differs in `DESCRIPTION` build fields, `MD5`, `README.md`, `LICENSE.md` and dot files |
+| `vendor/R` | https://github.com/wch/r-source (read-only mirror of R's Subversion) | `0ca901e6ddc108564131c396c8e69234c9a9d9a7` ("Tag version 4.5.2", branch `tags/R-4-5-2`) | R 4.5.2: `src/main/{RNG,random,sort,unique}.c`, `src/nmath/{qnorm,snorm,rpois,sexp}.c`, `nmath.h` byte-identical to the files the port was read from |
+
+Clone with `git clone --recurse-submodules --shallow-submodules <repo>` or, in an existing clone,
+`git submodule update --init --depth 1` (`vendor/R` is configured `shallow = true` in `.gitmodules`: about 22 MB / 6 s; the
+others are full clones of a few MB).  Only `vendor/treeWAS` and `vendor/phangorn` are used by the builds; `vendor/ape`,
+`vendor/phytools` and `vendor/R` are the sources the ported routines were read from (R/C code of `ape::reorder.phylo`,
+`ape::drop.tip`, `phytools::fastAnc`, `phangorn::midpoint`, R's RNG, `sample`, `rpois`, `qnorm`, ...) and are never modified.
+The R packages of the base image (`install.packages(...)` in `Containerfile`) come from the Posit/CRAN snapshot of the
+`rocker/r-ver:4.5.2` image.  Papers and theses (PDF) are not part of the repository.
+
 From the repository root:
 
 ```sh
@@ -30,11 +45,11 @@ podman build -t treewas-reference -f validation/Containerfile.reference .  # + p
 podman run --rm treewas-reference cat /opt/reference-patches.txt            # patch names + sha256
 ```
 
-`Containerfile.reference` is `FROM treewas-ref`: it applies `validation/patches/phangorn/*.patch` to the phangorn 2.12.1
-source and installs it, then applies `validation/patches/treeWAS/*.patch` to a copy of the treeWAS tree and installs it, and
+`Containerfile.reference` is `FROM treewas-ref`: it applies `validation/patches/phangorn/*.patch` to `vendor/phangorn`
+(phangorn 2.12.1) and installs it, then applies `validation/patches/treeWAS/*.patch` to a copy of the treeWAS tree and installs it, and
 writes `/opt/reference-patches.txt`.  The patched treeWAS sources stay at `/opt/treeWAS-reference` (the fixture instrumentation
-reads them).  The patches are also commits on branch `reference-fixes` of the `ref/treeWAS` clone and in
-`ref/vendor-src/phangorn-reference` (a git copy of the phangorn source); `ref/treeWAS` itself is left on upstream's `master`.
+reads them).  The canonical copies are the patch files; `vendor/treeWAS` itself stays at the pinned upstream commit.  The patches
+are modifications of treeWAS and phangorn and fall under those packages' licences (GPL >= 2).
 
 ## Regenerate fixtures
 

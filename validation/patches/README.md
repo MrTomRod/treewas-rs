@@ -4,9 +4,9 @@
 `Mode::ReferenceR` implement the patched behaviour, `Mode::UpstreamR` replays the unpatched one.  Every bug the Rust port fixes
 has a patch, so the default is validated against R and not only against itself.
 
-* `treeWAS/` -- against the `ref/treeWAS` clone (upstream commit `f44fe94`); also the commits of branch `reference-fixes` there
-  (`git format-patch master..reference-fixes`).  `ref/treeWAS` is left on `master`.
-* `phangorn/` -- against the phangorn 2.12.1 CRAN source; also the commits of the git copy `ref/vendor-src/phangorn-reference`.
+* `treeWAS/` -- against the `vendor/treeWAS` submodule (upstream commit `f44fe94`); also the commits of branch `reference-fixes` in the maintainer's local clone
+  (`git format-patch master..reference-fixes`).  `vendor/treeWAS` itself stays at the pinned upstream commit.
+* `phangorn/` -- against the phangorn 2.12.1 CRAN source (the `vendor/phangorn` submodule); `Containerfile.reference` applies the series to a copy of it.
 * The image `treewas-reference` (`validation/Containerfile.reference`) applies both series; `/opt/reference-patches.txt` lists
   names and sha256.  Regenerate fixtures: see `validation/README.md`.
 

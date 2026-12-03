@@ -1,18 +1,19 @@
 # Reference environment: treeWAS + phangorn WITH the patches of validation/patches (the "reference R").
 # The upstream (unpatched) environment stays available as image `treewas-ref` (validation/Containerfile).
-# Build from the repository root (needs the `treewas-ref` image, `ref/vendor-src/phangorn_2.12.1.tar.gz`, `ref/treeWAS`):
+# Build from the repository root (needs the `treewas-ref` image and the submodules `vendor/treeWAS`,
+# `vendor/phangorn`; network only for `apt-get install patch`):
 #   podman build -t treewas-reference -f validation/Containerfile.reference .
 FROM localhost/treewas-ref
 RUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*
 COPY validation/patches/phangorn /opt/patches/phangorn
-COPY ref/vendor-src/phangorn_2.12.1.tar.gz /opt/phangorn_2.12.1.tar.gz
-# phangorn 2.12.1 + patches (compiled: needs the toolchain of the base image)
-RUN mkdir /opt/phangorn-src && tar -xzf /opt/phangorn_2.12.1.tar.gz -C /opt/phangorn-src \
-    && cd /opt/phangorn-src/phangorn \
+# phangorn 2.12.1 (pinned submodule vendor/phangorn = the CRAN release sources) + patches
+# (compiled: needs the toolchain of the base image)
+COPY vendor/phangorn /opt/phangorn-src/phangorn
+RUN cd /opt/phangorn-src/phangorn \
     && for p in /opt/patches/phangorn/*.patch; do patch -p1 < "$p"; done \
     && R CMD INSTALL --no-docs --no-build-vignettes /opt/phangorn-src/phangorn
 COPY validation/patches/treeWAS /opt/patches/treeWAS
-# treeWAS (the upstream tree copied into the base image at /opt/treeWAS) + patches
+# treeWAS (the vendor/treeWAS submodule copied into the base image at /opt/treeWAS) + patches
 RUN cp -r /opt/treeWAS /opt/treeWAS-reference && cd /opt/treeWAS-reference \
     && for p in /opt/patches/treeWAS/*.patch; do patch -p1 < "$p"; done \
     && R CMD INSTALL --no-docs --no-build-vignettes /opt/treeWAS-reference \

@@ -1,6 +1,6 @@
-# Instrumentation of the treeWAS internals WITHOUT modifying ref/treeWAS.
+# Instrumentation of the treeWAS internals WITHOUT modifying vendor/treeWAS.
 #
-# We re-parse ref/treeWAS/R/snp.sim.R and ref/treeWAS/R/reconstruct.R at runtime,
+# We re-parse vendor/treeWAS/R/snp.sim.R and vendor/treeWAS/R/reconstruct.R at runtime,
 # insert recording hooks (`.CAP$...`) into `snp.sim` and `asr` with exact-text
 # patches (each anchor is asserted to match the expected number of times),
 # and swap the patched functions into the treeWAS namespace for the duration of
@@ -12,7 +12,7 @@
 
 .CAP <- new.env()
 
-REF_R_DIR <- "ref/treeWAS/R"
+REF_R_DIR <- "vendor/treeWAS/R"
 
 patch_text <- function(txt, anchor, replacement, expect = 1, which = NULL) {
   # `txt` is a single string. `anchor` is a fixed string. If `which` is NULL all

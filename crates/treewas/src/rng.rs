@@ -9,8 +9,8 @@
 //!
 //! The Mersenne-Twister core (state refill and output) comes from the
 //! [`rand_mt`] crate.  Everything that makes R's stream what it is is
-//! ported by hand from the R sources (`src/main/RNG.c`, `random.c`,
-//! `unique.c`, `sort.c`, `nmath/rpois.c`, `qnorm.c`, `sexp.c`) because no
+//! ported by hand from the R 4.5.2 sources (submodule `vendor/R`: `src/main/RNG.c`,
+//! `random.c`, `unique.c`, `sort.c`, `src/nmath/rpois.c`, `qnorm.c`, `sexp.c`) because no
 //! crate provides it: `set.seed`'s initial LCG scrambling (which writes the
 //! raw 624-word MT state — injected into `rand_mt` by tempering the words and
 //! using [[`rand_mt::Mt::recover`]], whose first output triggers

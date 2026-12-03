@@ -30,6 +30,10 @@ bitstring <- function(b) paste(as.integer(b), collapse = "")
 
 git_commit <- function(dir) {
   gd <- file.path(dir, ".git")
+  if (file.exists(gd) && !dir.exists(gd)) {  # git submodule: `.git` is a file "gitdir: <path>"
+    gl <- sub("^gitdir: ", "", readLines(gd, warn = FALSE)[1])
+    gd <- normalizePath(file.path(dir, gl), mustWork = FALSE)
+  }
   if (!file.exists(file.path(gd, "HEAD"))) return(Sys.getenv("TREEWAS_GIT_COMMIT", "unknown"))
   head <- readLines(file.path(gd, "HEAD"), warn = FALSE)
   if (grepl("^ref: ", head)) {
@@ -386,7 +390,7 @@ meta_json <- function(ctx, cmp, dumped) {
     fixture = ctx$name, variant = ctx$variant,
     r_version = R.version.string,
     packages = pkg_versions(),
-    treeWAS_git_commit = git_commit("ref/treeWAS"),
+    treeWAS_git_commit = git_commit("vendor/treeWAS"),
     args_note = "Non-default arguments given by the generator are in 'args_given'; 'call_all_args' = every formal of treeWAS() as recorded in result$dat$call (snps/phen/tree omitted). plot.null.dist.pairs=FALSE only disables plotting.",
     args_given = c(COMMON_ARGS, args),
     call_all_args = call_args,

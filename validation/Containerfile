@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libfontconfig1-dev libfreetype6-dev libjpeg-dev zlib1g-dev pandoc \
     && rm -rf /var/lib/apt/lists/*
 RUN R -q -e 'install.packages(c("ape","adegenet","ade4","beeswarm","ggplot2","Hmisc","knitr","phangorn","phytools","png","rmarkdown","scales","jsonlite"))'
-COPY ref/treeWAS /opt/treeWAS
+# upstream treeWAS, pinned git submodule (git submodule update --init vendor/treeWAS)
+COPY vendor/treeWAS /opt/treeWAS
 RUN R CMD INSTALL --no-docs --no-build-vignettes /opt/treeWAS \
     && R -q -e 'library(treeWAS); cat("treeWAS OK\n")'
