@@ -16,7 +16,7 @@
 //!   identical to R on binary trees.  This *fixes* the R behaviour.
 //! * [`Polytomies::RRandom`]: strict-R replication.  The resolution of every
 //!   polytomy with exactly three children is reproduced bit-exactly from the
-//!   supplied RNG (see [`Program::resolved_random`](super::program)).
+//!   supplied RNG (see `Program::resolved_random`, a private helper).
 //!   Polytomies with four or more children would need `ape::rtopology` and
 //!   return an error.
 //!
