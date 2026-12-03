@@ -80,7 +80,7 @@ def test_reconstruct_phenotype(sb):
 def test_simulate_snps_matches_r(sb):
     _, _, tree = sb
     ns = fixture_json("small_binary", "n_subs.json")["n_subs_passed_to_snp_sim"]
-    sim = treewas.simulate_snps(tree, 3000, ns, seed=1)
+    sim = treewas.simulate_snps(tree, 3000, ns, seed=1, mode="reference-r")
     want = pd.read_csv(FX / "sim" / "snps_sim_raw.tsv.gz", sep="\t", index_col=0)
     assert sim.snps.shape == want.shape
     assert sim.sample_names == list(want.index)

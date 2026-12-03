@@ -178,6 +178,12 @@ fn cases() -> Vec<Case> {
             }
         }
     }
+    // cases where upstream R failed (error.json) or that have no reconstructions
+    out.retain(|c| {
+        c.dir.join("tree.json").exists()
+            && (c.dir.join("snps_rec.tsv.gz").exists()
+                || c.dir.join("snps_rec_unique.tsv.gz").exists())
+    });
     out
 }
 

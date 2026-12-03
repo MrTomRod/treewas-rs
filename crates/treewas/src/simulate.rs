@@ -144,6 +144,13 @@ impl NSubs {
     }
 }
 
+/// Largest number of simulated loci accepted (memory guard: every locus costs
+/// several bytes of plan and `8 × tests` bytes of scores).
+pub const MAX_SIM_LOCI: usize = 1 << 31;
+
+/// Largest Poisson mean accepted for the number of substitutions per locus.
+pub const MAX_POISSON_MEAN: f64 = 1e6;
+
 /// Options of [`NullSimulation::plan`].
 #[derive(Clone, Copy, Debug)]
 pub struct SimOptions {
@@ -213,7 +220,7 @@ fn is_monomorphic(csum: usize, n_ind: usize, n_min: f64) -> bool {
 }
 
 /// Seed used when none is given (non-reproducible).
-fn random_seed() -> i32 {
+pub(crate) fn random_seed() -> i32 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -416,6 +423,11 @@ impl NullSimulation {
         if n_snps == 0 {
             return Err(Error::InvalidArgument("n_snps must be positive".into()));
         }
+        if n_snps > MAX_SIM_LOCI {
+            return Err(Error::InvalidArgument(format!(
+                "n_snps_sim = {n_snps} is too large (limit {MAX_SIM_LOCI})"
+            )));
+        }
         let reseed = |rng: &mut RRng| {
             if let Some(s) = seed {
                 rng.set_seed(s);
@@ -520,6 +532,222 @@ impl NullSimulation {
         Ok(sim)
     }
 
+    /// **Native** null simulation: the same statistical model as
+    /// [`NullSimulation::plan`] (root genome uniform; the number of
+    /// substitutions per locus allocated in exact proportion to `n_subs`; each
+    /// locus's substitutions placed on distinct edges with probability
+    /// proportional to branch length, successively without replacement; loci
+    /// that are not polymorphic at the tips redrawn), but with independent
+    /// per-locus random streams instead of R's single reseeded Mersenne Twister.
+    ///
+    /// * Generator: ChaCha8 ([`rand_chacha`]); the stream of every random
+    ///   quantity is keyed by `(seed, stage, locus, attempt)` through a
+    ///   SplitMix64 hash, so the result depends on the seed only, **not on the
+    ///   number of threads or on chunking**, and loci are generated in
+    ///   parallel.  (Upstream `snp.sim` calls `set.seed(seed)` again before each
+    ///   stage, so its stages reuse the same uniform stream and are correlated;
+    ///   the streams here are independent.)
+    /// * Edge choice: sequential sampling without replacement with
+    ///   probabilities `∝ edge length` (the distribution of R's
+    ///   `sample(prob = , replace = FALSE)`): draws from the full distribution
+    ///   rejecting edges already chosen (exactly the conditional distribution of
+    ///   the next draw) while `k` is small relative to the number of edges, and
+    ///   the Efraimidis–Spirakis exponential-keys method (the `k` smallest
+    ///   `Exp(1)/w`, which has the same law as successive sampling; Efraimidis &
+    ///   Spirakis 2006) otherwise.  A locus needing more substitutions than
+    ///   there are edges is sampled with replacement (multinomial).
+    /// * The class sizes of `n_subs` are the deterministic rounded proportions
+    ///   of R; which loci fall in which class is a seeded random permutation.
+    pub fn plan_native(
+        tree: &Tree,
+        n_snps: usize,
+        n_subs: &NSubs,
+        seed: u64,
+        opts: &SimOptions,
+    ) -> Result<NullSimulation> {
+        use crate::native_rng::{stream, uniform};
+        use rand_distr::{Distribution, Poisson};
+        let mut tree = tree.clone();
+        tree.reorder(Order::Pruningwise)?;
+        let n_tips = tree.n_tips;
+        let n_edges = tree.n_edges();
+        let n_nodes = tree.n_nodes();
+        if n_snps == 0 {
+            return Err(Error::InvalidArgument("n_snps must be positive".into()));
+        }
+        if n_snps > MAX_SIM_LOCI {
+            return Err(Error::InvalidArgument(format!(
+                "n_snps_sim = {n_snps} is too large (limit {MAX_SIM_LOCI})"
+            )));
+        }
+        let positive: Vec<f64> = tree.edge_length.clone();
+        let n_positive = positive.iter().filter(|&&w| w > 0.0).count();
+        if n_positive == 0 || positive.iter().any(|w| !w.is_finite() || *w < 0.0) {
+            return Err(Error::InvalidArgument(
+                "the tree needs at least one edge of positive length".into(),
+            ));
+        }
+        // ---- substitutions per locus
+        let mut n_mts: Vec<u32> = Vec::new();
+        n_mts
+            .try_reserve_exact(n_snps)
+            .map_err(|_| Error::InvalidArgument("not enough memory for the simulation".into()))?;
+        n_mts.resize(n_snps, 0);
+        match n_subs {
+            NSubs::Poisson(mu) => {
+                if !(mu.is_finite() && *mu > 0.0 && *mu <= MAX_POISSON_MEAN) {
+                    return Err(Error::InvalidArgument(format!(
+                        "the Poisson mean must be positive and at most {MAX_POISSON_MEAN}"
+                    )));
+                }
+                let pois = Poisson::new(*mu)
+                    .map_err(|e| Error::InvalidArgument(format!("Poisson mean: {e}")))?;
+                n_mts.par_iter_mut().enumerate().for_each(|(l, m)| {
+                    let mut rng = stream(seed, 3, l as u64, 0);
+                    loop {
+                        let v = pois.sample(&mut rng);
+                        if v >= 1.0 {
+                            *m = v as u32;
+                            break;
+                        }
+                    }
+                });
+            }
+            dist @ NSubs::Distribution { .. } => {
+                let dp = dist_prop(&dist.dense()?, n_snps)?;
+                // seeded random permutation of the loci, classes assigned in order
+                let mut perm: Vec<u32> = (0..n_snps as u32).collect();
+                let mut rng = stream(seed, 2, 0, 0);
+                for i in (1..perm.len()).rev() {
+                    let j = (uniform(&mut rng) * (i + 1) as f64) as usize;
+                    perm.swap(i, j.min(i));
+                }
+                let mut pos = 0usize;
+                for (j, &cnt) in dp.iter().enumerate() {
+                    for &l in &perm[pos..pos + cnt] {
+                        n_mts[l as usize] = (j + 1) as u32;
+                    }
+                    pos += cnt;
+                }
+                if pos != n_snps {
+                    return Err(Error::InvalidArgument(
+                        "internal error: class sizes do not add up to the number of loci".into(),
+                    ));
+                }
+            }
+        }
+        // size guard (CSR plan: 4 bytes per substitution)
+        let total: u64 = n_mts.iter().map(|&m| m as u64).sum();
+        if total > (1u64 << 30) {
+            return Err(Error::InvalidArgument(format!(
+                "the simulation would need {total} substitutions in total (limit 2^30): \
+                 reduce n_snps_sim or n.subs"
+            )));
+        }
+        let order = tree.edges_top_down();
+        let prop: Vec<(u32, u32, u32)> = order
+            .iter()
+            .map(|&e| (tree.edge[e as usize][0], tree.edge[e as usize][1], e))
+            .collect();
+        let wi = rand::distr::weighted::WeightedIndex::new(&positive)
+            .map_err(|e| Error::InvalidArgument(format!("edge lengths: {e}")))?;
+        let pos_edges: Vec<u32> = (0..n_edges as u32)
+            .filter(|&e| positive[e as usize] > 0.0)
+            .collect();
+        let n_min = n_tips as f64 * opts.poly_threshold;
+        let max_attempts = opts.max_redraw_iterations.max(1);
+        let per_locus: Vec<Result<(u8, Vec<u32>)>> = (0..n_snps)
+            .into_par_iter()
+            .map_init(
+                || (vec![0u8; n_nodes], vec![0u8; n_edges]),
+                |(node, flip), l| {
+                    let k = n_mts[l] as usize;
+                    let root = u8::from(uniform(&mut stream(seed, 0, l as u64, 0)) < 0.5);
+                    let mut hits: Vec<u32> = Vec::with_capacity(k);
+                    for attempt in 0..max_attempts as u64 {
+                        let mut rng = stream(seed, 1, l as u64, attempt);
+                        hits.clear();
+                        if k > n_edges {
+                            for _ in 0..k {
+                                hits.push(wi.sample(&mut rng) as u32);
+                            }
+                        } else if k > n_positive {
+                            return Err(Error::InvalidArgument(
+                                "too few positive-length edges: a locus needs more substitutions \
+                                 than the tree has edges of positive length"
+                                    .into(),
+                            ));
+                        } else if k * 4 <= n_positive {
+                            while hits.len() < k {
+                                let e = wi.sample(&mut rng) as u32;
+                                if !hits.contains(&e) {
+                                    hits.push(e);
+                                }
+                            }
+                        } else {
+                            let mut keys: Vec<(f64, u32)> = pos_edges
+                                .iter()
+                                .map(|&e| {
+                                    let u = uniform(&mut rng).max(f64::MIN_POSITIVE);
+                                    (-u.ln() / positive[e as usize], e)
+                                })
+                                .collect();
+                            keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+                            hits.extend(keys[..k].iter().map(|x| x.1));
+                        }
+                        hits.sort_unstable();
+                        // tip sum of this locus
+                        node.fill(root);
+                        for &e in &hits {
+                            flip[e as usize] ^= 1;
+                        }
+                        for &(p, c, e) in &prop {
+                            node[c as usize] = node[p as usize] ^ flip[e as usize];
+                        }
+                        for &e in &hits {
+                            flip[e as usize] = 0;
+                        }
+                        let csum: usize = node[..n_tips].iter().map(|&v| v as usize).sum();
+                        if !is_monomorphic(csum, n_tips, n_min) {
+                            return Ok((root, hits.clone()));
+                        }
+                    }
+                    Err(Error::InvalidArgument(format!(
+                        "locus {} is still not polymorphic after {max_attempts} redraws \
+                         (n.subs = {k}); the tree probably cannot make it polymorphic",
+                        l + 1
+                    )))
+                },
+            )
+            .collect();
+        let mut root = Vec::with_capacity(n_snps);
+        let mut offsets = Vec::with_capacity(n_snps + 1);
+        let mut edges: Vec<u32> = Vec::new();
+        edges.try_reserve_exact(total as usize).map_err(|_| {
+            Error::InvalidArgument("not enough memory for the simulation plan".into())
+        })?;
+        offsets.push(0);
+        for r in per_locus {
+            let (rt, h) = r?;
+            root.push(rt);
+            edges.extend_from_slice(&h);
+            offsets.push(edges.len());
+        }
+        Ok(NullSimulation {
+            n_tips,
+            n_nodes,
+            n_edges,
+            n_snps,
+            tip_label: tree.tip_label.clone(),
+            root,
+            n_mts,
+            offsets,
+            edges,
+            prop,
+            redraws: Vec::new(),
+        })
+    }
+
     /// `rpois(n, lambda)` with zero rejection (`n.subs` of length one without
     /// names).
     fn poisson_n_mts(
@@ -528,10 +756,10 @@ impl NullSimulation {
         n_snps: usize,
         mu: f64,
     ) -> Result<Vec<u32>> {
-        if !(mu.is_finite() && mu > 0.0) {
-            return Err(Error::InvalidArgument(
-                "n.subs used as Poisson parameter must be positive (R would loop forever)".into(),
-            ));
+        if !(mu.is_finite() && mu > 0.0 && mu <= MAX_POISSON_MEAN) {
+            return Err(Error::InvalidArgument(format!(
+                "the Poisson parameter must be positive (R would loop forever) and at most {MAX_POISSON_MEAN}"
+            )));
         }
         let mut pois = Poisson::new(mu)?;
         if let Some(s) = seed {

@@ -31,6 +31,7 @@ pub mod asr;
 pub mod data;
 pub mod error;
 pub mod io;
+pub(crate) mod native_rng;
 pub mod newick;
 pub mod pipeline;
 pub mod rng;

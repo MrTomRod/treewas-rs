@@ -7,7 +7,7 @@ use treewas::asr::{
 };
 use treewas::io::{ColumnSelector, PhenotypeReadOptions, SnpReadOptions};
 use treewas::scores::{Edges, ScoreContext, ScoreOptions, Test};
-use treewas::simulate::{NullSimulation, SimOptions};
+use treewas::simulate::{NSubs, NullSimulation, SimOptions};
 use treewas::tree::Tree;
 
 use crate::convert::{arr1, bad, err, f64_colmajor, fortran_array, snp_matrix};
@@ -134,29 +134,45 @@ pub fn reconstruct_phenotype<'py>(
     ))
 }
 
+/// Null simulation of `n_snps` loci along the tree.  `n_subs` is a
+/// distribution ((names, counts), or a number = one class); `poisson_mean`
+/// draws the substitutions per locus from a Poisson distribution instead.
 #[pyfunction]
-#[pyo3(signature = (tree, n_snps, n_subs, seed=None, strict_r=false))]
+#[pyo3(signature = (tree, n_snps, n_subs=None, seed=None, mode="native".to_string(), poisson_mean=None))]
 pub fn simulate_snps<'py>(
     py: Python<'py>,
     tree: &str,
     n_snps: usize,
-    n_subs: &Bound<'py, PyAny>,
-    seed: Option<i64>,
-    strict_r: bool,
+    n_subs: Option<&Bound<'py, PyAny>>,
+    seed: Option<u64>,
+    mode: String,
+    poisson_mean: Option<f64>,
 ) -> PyResult<(Bound<'py, PyAny>, Vec<String>)> {
     let t = prepared_tree(tree)?;
-    let ns = parse_n_subs(n_subs)?;
-    let seed = seed
-        .map(|s| i32::try_from(s).or_else(|_| bad("seed must fit in a 32-bit signed integer")))
-        .transpose()?;
+    let ns = match (n_subs, poisson_mean) {
+        (Some(_), Some(_)) => return bad("give either n_subs or poisson_mean, not both"),
+        (Some(o), None) => parse_n_subs(o)?,
+        (None, Some(mu)) => NSubs::Poisson(mu),
+        (None, None) => return bad("n_subs (or poisson_mean) is required"),
+    };
+    let mode = crate::run::parse_mode(&mode)?;
+    let seed = seed.unwrap_or(1);
     let opts = SimOptions {
-        strict_r_edge_order: strict_r,
+        strict_r_edge_order: mode.is_upstream(),
         ..Default::default()
     };
+    let plan = || {
+        if mode.is_r() {
+            let s = i32::try_from(seed).map_err(|_| {
+                treewas::Error::InvalidArgument("the R modes need a seed that fits an i32".into())
+            })?;
+            NullSimulation::plan(&t, n_snps, &ns, Some(s), &opts)
+        } else {
+            NullSimulation::plan_native(&t, n_snps, &ns, seed, &opts)
+        }
+    };
     let m = py
-        .detach(|| {
-            NullSimulation::plan(&t, n_snps, &ns, seed, &opts).and_then(|p| p.to_matrix(None))
-        })
+        .detach(|| plan().and_then(|p| p.to_matrix(None)))
         .map_err(err)?;
     let rows = m.row_names().to_vec();
     let arr = fortran_array(py, m.n_rows(), m.n_cols(), m.as_slice().to_vec())?;

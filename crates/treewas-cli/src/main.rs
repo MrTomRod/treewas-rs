@@ -14,7 +14,9 @@ use treewas::io::{
     ColumnSelector, PhenotypeReadOptions, SnpReadOptions, read_phenotype, read_snp_matrix,
     read_tree,
 };
-use treewas::pipeline::{By, Correction, PhenKind, PhenType, TreeWasOptions, TreeWasResult};
+use treewas::pipeline::{
+    By, Correction, Mode, PhenKind, PhenTransform, PhenType, TreeWasOptions, TreeWasResult,
+};
 use treewas::rstats::SumMode;
 use treewas::scores::Test;
 use treewas::significance::SigExtra;
@@ -74,6 +76,22 @@ enum SumArg {
     R80,
 }
 
+#[derive(Copy, Clone, Debug, ValueEnum)]
+enum ModeArg {
+    /// The method of reference R, implemented the natural Rust way (default).
+    Native,
+    /// Bit-reproducible against reference R (treeWAS + phangorn with our patches).
+    ReferenceR,
+    /// Additionally replay the bugs of upstream (unpatched) R.
+    UpstreamR,
+}
+
+#[derive(Copy, Clone, Debug, ValueEnum)]
+enum TransformArg {
+    None,
+    Rank,
+}
+
 #[derive(Args, Debug)]
 struct RunArgs {
     /// Genotype matrix (TSV/CSV, optionally .gz): individuals in rows, loci in
@@ -110,11 +128,17 @@ struct RunArgs {
     #[arg(long)]
     n_snps_sim: Option<usize>,
     /// File with the distribution of substitutions per simulated locus
-    /// (numbers separated by whitespace/commas: loci with 1, 2, ...
-    /// substitutions; a single number is a Poisson mean).  Default: Fitch
-    /// parsimony of the real loci.
-    #[arg(long)]
+    /// (numbers separated by whitespace/commas: weight of loci with 1, 2, ...
+    /// substitutions).  As in R's `treeWAS()`, a single number is a one-class
+    /// distribution (every locus gets exactly one substitution).  Default:
+    /// Fitch parsimony of the real loci.
+    #[arg(long, conflicts_with = "n_subs_poisson")]
     n_subs: Option<PathBuf>,
+    /// Draw the number of substitutions per simulated locus from a Poisson
+    /// distribution with this mean (zeros redrawn) instead of the Fitch
+    /// distribution (not what R's `treeWAS()` does).
+    #[arg(long)]
+    n_subs_poisson: Option<f64>,
     /// Nominal significance level.
     #[arg(long, default_value_t = 0.01)]
     p_value: f64,
@@ -127,9 +151,9 @@ struct RunArgs {
     /// Reconstruction of the real loci.
     #[arg(long, value_enum, default_value_t = ReconArg::Parsimony)]
     snps_reconstruction: ReconArg,
-    /// Reconstruction of the simulated loci (default: as --snps-reconstruction).
-    #[arg(long, value_enum)]
-    snps_sim_reconstruction: Option<ReconArg>,
+    /// Reconstruction of the simulated loci (R's default: parsimony).
+    #[arg(long, value_enum, default_value_t = ReconArg::Parsimony)]
+    snps_sim_reconstruction: ReconArg,
     /// Reconstruction of the phenotype.
     #[arg(long, value_enum, default_value_t = ReconArg::Parsimony)]
     phen_reconstruction: ReconArg,
@@ -139,29 +163,33 @@ struct RunArgs {
     /// Keep loci with more than 75 % missing values.
     #[arg(long)]
     no_na_rm: bool,
-    /// Random seed (reproducible, and identical to R's `seed`).
+    /// Random seed (any u64 in native mode, an i32 in the R modes).  If
+    /// omitted, a seed is drawn and reported in `summary.json` and the log.
     #[arg(long)]
-    seed: Option<i32>,
+    seed: Option<u64>,
     /// Number of threads (default: all cores).
     #[arg(long)]
     threads: Option<usize>,
-    /// Reproduce upstream R wherever the default deviates (bugs fixed in this port,
-    /// incl. the ambiguous-state rule of the reconstruction).
-    #[arg(long)]
-    strict_r: bool,
+    /// Implementation family: `native` (default), `reference-r` (bit-reproducible
+    /// against treeWAS + phangorn with our patches) or `upstream-r` (also replays
+    /// the bugs of the unpatched package).
+    #[arg(long, value_enum, default_value_t = ModeArg::Native)]
+    mode: ModeArg,
     /// Emulate R's treatment of logical/character genotype input (real loci
-    /// reconstructed like simulated ones); only with --strict-r.
+    /// reconstructed like simulated ones); only with --mode upstream-r.
     #[arg(long)]
     logical_input: bool,
-    /// Keep the numeric phenotype values for >2 levels (R analyses their ranks).
-    #[arg(long)]
-    keep_numeric_phen: bool,
+    /// Transform a numeric phenotype before the analysis (`rank` = average
+    /// ranks, as the vignette's phen.cont.rank).
+    #[arg(long, value_enum, default_value_t = TransformArg::None)]
+    phen_transform: TransformArg,
     /// Skip the pairwise post-hoc tests of categorical phenotypes.
     #[arg(long)]
     no_pairwise: bool,
-    /// Summation mode: `r80` emulates R's 80-bit sums bit-exactly (slower).
-    #[arg(long, value_enum, default_value_t = SumArg::Fast)]
-    sum_mode: SumArg,
+    /// Summation mode (default: `fast` in native mode, `r80` -- R's 80-bit
+    /// sums, bit-exact but slower -- in the R modes).
+    #[arg(long, value_enum)]
+    sum_mode: Option<SumArg>,
     /// Also write the null score vectors.
     #[arg(long)]
     write_null: bool,
@@ -234,6 +262,7 @@ fn parse_selector(s: &str) -> ColumnSelector {
 }
 
 fn read_n_subs(path: &Path) -> Result<NSubs, String> {
+    // a single number is a one-class distribution, as in the R driver
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let nums: Result<Vec<f64>, _> = text
@@ -244,7 +273,6 @@ fn read_n_subs(path: &Path) -> Result<NSubs, String> {
     let nums = nums.map_err(|e| format!("{}: not a number list: {e}", path.display()))?;
     match nums.len() {
         0 => Err(format!("{} is empty", path.display())),
-        1 => Ok(NSubs::Poisson(nums[0])),
         _ => Ok(NSubs::from_counts(nums)),
     }
 }
@@ -274,12 +302,16 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
             PhenTypeArg::Continuous => PhenType::Continuous,
             PhenTypeArg::Categorical => PhenType::Categorical,
         }),
-        n_subs: a.n_subs.as_deref().map(read_n_subs).transpose()?,
+        n_subs: match (&a.n_subs, a.n_subs_poisson) {
+            (Some(p), _) => Some(read_n_subs(p)?),
+            (None, Some(mu)) => Some(NSubs::Poisson(mu)),
+            (None, None) => None,
+        },
         n_snps_sim: a.n_snps_sim,
         tests,
         correct_prop: a.correct_prop,
         snps_reconstruction: recon(a.snps_reconstruction),
-        snps_sim_reconstruction: recon(a.snps_sim_reconstruction.unwrap_or(a.snps_reconstruction)),
+        snps_sim_reconstruction: recon(a.snps_sim_reconstruction),
         phen_reconstruction: recon(a.phen_reconstruction),
         na_rm: !a.no_na_rm,
         p_value: a.p_value,
@@ -293,14 +325,21 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
             ByArg::Density => By::Density,
         },
         seed: a.seed,
-        strict_r: a.strict_r,
+        mode: match a.mode {
+            ModeArg::Native => Mode::Native,
+            ModeArg::ReferenceR => Mode::ReferenceR,
+            ModeArg::UpstreamR => Mode::UpstreamR,
+        },
         logical_input: a.logical_input,
-        keep_numeric_phen_values: a.keep_numeric_phen,
+        phen_transform: match a.phen_transform {
+            TransformArg::None => PhenTransform::None,
+            TransformArg::Rank => PhenTransform::Rank,
+        },
         pairwise: !a.no_pairwise,
-        sum_mode: match a.sum_mode {
+        sum_mode: a.sum_mode.map(|m| match m {
             SumArg::Fast => SumMode::Fast,
             SumArg::R80 => SumMode::R80,
-        },
+        }),
         threads: a.threads,
         keep_pairwise_null: a.write_null,
         ..Default::default()
@@ -403,13 +442,27 @@ fn write_null(res: &TreeWasResult, path: &Path) -> Result<(), String> {
     w.flush().map_err(werr(path))
 }
 
+/// File-name safe version of a pair name (anything outside `[A-Za-z0-9._-]`
+/// becomes `_`); the original labels are in `summary.json`.
+fn safe_name(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 fn write_pairwise(res: &TreeWasResult, out: &OutPaths) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     let Some(pw) = &res.pairwise else {
         return Ok(files);
     };
-    for p in &pw.pairs {
-        let path = out.file(&format!("pairwise.{}.tsv", p.name));
+    for (k, p) in pw.pairs.iter().enumerate() {
+        let path = out.file(&pairwise_file(k, &p.name));
         let mut w = tsv(&path)?;
         let mut head = vec![
             "locus".to_string(),
@@ -443,6 +496,10 @@ fn write_pairwise(res: &TreeWasResult, out: &OutPaths) -> Result<Vec<PathBuf>, S
     Ok(files)
 }
 
+fn pairwise_file(k: usize, name: &str) -> String {
+    format!("pairwise.{}.{}.tsv", k + 1, safe_name(name))
+}
+
 fn kind_name(k: PhenKind) -> &'static str {
     match k {
         PhenKind::Binary => "binary",
@@ -452,7 +509,12 @@ fn kind_name(k: PhenKind) -> &'static str {
     }
 }
 
-fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> serde_json::Value {
+fn summary(
+    a: &RunArgs,
+    res: &TreeWasResult,
+    files: &[PathBuf],
+    skipped: &[String],
+) -> serde_json::Value {
     let tests: serde_json::Map<String, serde_json::Value> = res
         .tests
         .iter()
@@ -470,10 +532,12 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
             )
         })
         .collect();
+    // an array, in R's combn order
     let pairwise = res.pairwise.as_ref().map(|pw| {
         pw.pairs
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(k, p)| {
                 let t: serde_json::Map<String, serde_json::Value> = p
                     .tests
                     .iter()
@@ -484,9 +548,10 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
                         )
                     })
                     .collect();
-                (p.name.clone(), serde_json::Value::Object(t))
+                json!({"index": k + 1, "name": p.name, "levels": p.levels,
+                       "file": pairwise_file(k, &p.name), "tests": t})
             })
-            .collect::<serde_json::Map<_, _>>()
+            .collect::<Vec<_>>()
     });
     let n_subs = match &res.n_subs {
         NSubs::Poisson(m) => json!({"poisson_mean": m}),
@@ -505,23 +570,23 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
             json!({"names": names, "counts": counts})
         }
     };
-    let tm = &res.timings;
     json!({
         "version": treewas::VERSION,
         "settings": {
-            "seed": a.seed,
+            "seed": res.seed,
+            "seed_given": a.seed.is_some(),
+            "mode": format!("{:?}", res.mode),
+            "phen_transform": format!("{:?}", a.phen_transform).to_lowercase(),
             "tests": res.tests.iter().map(|t| t.test.name()).collect::<Vec<_>>(),
             "p_value": a.p_value,
             "p_value_correct": format!("{:?}", a.p_value_correct).to_lowercase(),
             "p_value_by": format!("{:?}", a.p_value_by).to_lowercase(),
             "snps_reconstruction": format!("{:?}", a.snps_reconstruction).to_lowercase(),
-            "snps_sim_reconstruction": format!("{:?}", a.snps_sim_reconstruction.unwrap_or(a.snps_reconstruction)).to_lowercase(),
+            "snps_sim_reconstruction": format!("{:?}", a.snps_sim_reconstruction).to_lowercase(),
             "phen_reconstruction": format!("{:?}", a.phen_reconstruction).to_lowercase(),
             "correct_prop": a.correct_prop,
             "na_rm": !a.no_na_rm,
-            "strict_r": a.strict_r,
             "logical_input": a.logical_input,
-            "keep_numeric_phen": a.keep_numeric_phen,
             "threads": a.threads,
         },
         "data": {
@@ -540,11 +605,7 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
         "pairwise": pairwise,
         "warnings": res.warnings,
         "notices": res.notices,
-        "timings_seconds": {
-            "read_input": t_read, "prepare": tm.prepare, "n_subs": tm.n_subs, "plan": tm.plan,
-            "real": tm.real, "null": tm.null, "significance": tm.significance,
-            "pairwise": tm.pairwise, "total": tm.total,
-        },
+        "skipped_outputs": skipped,
         "files": files.iter().filter_map(|f| f.file_name()).map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(),
     })
 }
@@ -589,7 +650,9 @@ fn run(a: RunArgs) -> Result<(), String> {
         log::info!("{n}");
     }
 
+    // the main results first; a failure in an optional output must not lose them
     let mut files = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     let mut put = |name: &str, f: &dyn Fn(&Path) -> Result<(), String>| -> Result<(), String> {
         let p = out.file(name);
         f(&p)?;
@@ -598,30 +661,65 @@ fn run(a: RunArgs) -> Result<(), String> {
     };
     put("loci.tsv", &|p| write_loci(&res, p))?;
     put("significant.tsv", &|p| write_significant(&res, p))?;
+    let mut optional = |name: &str, r: Result<(), String>| {
+        if let Err(e) = r {
+            log::warn!("{name} not written: {e}");
+            skipped.push(format!("{name}: {e}"));
+        }
+    };
     if let Some(r) = &res.phen_rec {
-        put("phen_rec.tsv", &|p| {
-            let mut w = tsv(p)?;
-            w.write_record(["node", "value"]).map_err(werr(p))?;
-            for (n, v) in r.node_names.iter().zip(&r.values) {
-                w.write_record([n.as_str(), &fnum(*v)]).map_err(werr(p))?;
-            }
-            w.flush().map_err(werr(p))
-        })?;
+        optional(
+            "phen_rec.tsv",
+            put("phen_rec.tsv", &|p| {
+                let mut w = tsv(p)?;
+                w.write_record(["node", "value"]).map_err(werr(p))?;
+                for (n, v) in r.node_names.iter().zip(&r.values) {
+                    w.write_record([n.as_str(), &fnum(*v)]).map_err(werr(p))?;
+                }
+                w.flush().map_err(werr(p))
+            }),
+        );
     }
-    put("tree.nwk", &|p| {
-        std::fs::write(p, format!("{};\n", treewas::newick::to_newick(&res.tree))).map_err(werr(p))
-    })?;
+    optional(
+        "tree.nwk",
+        put("tree.nwk", &|p| {
+            std::fs::write(p, format!("{};\n", treewas::newick::to_newick(&res.tree)))
+                .map_err(werr(p))
+        }),
+    );
     if a.write_null {
-        put("null_scores.tsv", &|p| write_null(&res, p))?;
+        optional(
+            "null_scores.tsv",
+            put("null_scores.tsv", &|p| write_null(&res, p)),
+        );
     }
-    files.extend(write_pairwise(&res, &out)?);
+    match write_pairwise(&res, &out) {
+        Ok(f) => files.extend(f),
+        Err(e) => {
+            log::warn!("pairwise tables not written: {e}");
+            skipped.push(format!("pairwise tables: {e}"));
+        }
+    }
     let sum_path = out.file("summary.json");
-    let doc = summary(&a, &res, &files, t_read);
+    let doc = summary(&a, &res, &files, &skipped);
     std::fs::write(
         &sum_path,
         serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?,
     )
     .map_err(werr(&sum_path))?;
+    let tm = &res.timings;
+    log::info!(
+        "timings: read {:.2}s, prepare {:.2}s, n.subs {:.2}s, plan {:.2}s, real {:.2}s, null {:.2}s, significance {:.2}s, pairwise {:.2}s",
+        t_read,
+        tm.prepare,
+        tm.n_subs,
+        tm.plan,
+        tm.real,
+        tm.null,
+        tm.significance,
+        tm.pairwise
+    );
+    log::info!("seed {} ({:?} mode)", res.seed, res.mode);
 
     for t in &res.tests {
         log::info!(

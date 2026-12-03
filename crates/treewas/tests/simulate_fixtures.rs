@@ -8,14 +8,32 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use treewas::data::SnpMatrix;
 use treewas::io::{SnpReadOptions, read_snp_matrix};
-use treewas::simulate::{NSubs, NullSimulation, SimOptions, apply_na_mask};
+use treewas::simulate::{NSubs, NullSimulation, SimOptions, apply_na_mask, apply_na_mask_strict_r};
 use treewas::tree::{Order, Tree};
 
 fn root_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pipeline")
 }
 
+fn ref_root_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pipeline_reference")
+}
+
+/// Files identical to upstream's are not stored in `pipeline_reference`:
+/// fall back to the same path under `pipeline`.
+fn resolve(p: &Path) -> PathBuf {
+    let gz = PathBuf::from(format!("{}.gz", p.display()));
+    if p.exists() || gz.exists() {
+        return p.to_path_buf();
+    }
+    PathBuf::from(
+        p.to_string_lossy()
+            .replacen("pipeline_reference", "pipeline", 1),
+    )
+}
+
 fn read_text(p: &Path) -> Option<String> {
+    let p = &resolve(p);
     let gz = PathBuf::from(format!("{}.gz", p.display()));
     if p.exists() {
         return std::fs::read_to_string(p).ok();
@@ -92,16 +110,24 @@ fn bits(s: &str) -> Vec<u8> {
 }
 
 fn read_matrix(p: &Path) -> Option<SnpMatrix> {
+    let p = &resolve(p);
     let gz = PathBuf::from(format!("{}.gz", p.display()));
     let path = if p.exists() { p.to_path_buf() } else { gz };
     path.exists()
         .then(|| read_snp_matrix(&path, &SnpReadOptions::default()).unwrap())
 }
 
-/// Dataset directories that contain a simulation dump.
+/// Dataset directories (upstream and reference R) that contain a simulation dump.
 fn sim_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for e in std::fs::read_dir(root_dir()).unwrap() {
+    for root in [root_dir(), ref_root_dir()] {
+        sim_dirs_in(&root, &mut out);
+    }
+    out
+}
+
+fn sim_dirs_in(root: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(root).unwrap() {
         let d = e.unwrap().path();
         if d.file_name().unwrap().to_string_lossy().starts_with('_') {
             continue;
@@ -117,18 +143,35 @@ fn sim_dirs() -> Vec<PathBuf> {
         }
     }
     out.sort();
-    out
 }
 
 fn check(dir: &Path) -> String {
-    let name = dir.strip_prefix(root_dir()).unwrap().display().to_string();
+    let reference = dir.starts_with(ref_root_dir());
+    let name = format!(
+        "{}{}",
+        if reference { "reference:" } else { "upstream:" },
+        dir.strip_prefix(if reference {
+            ref_root_dir()
+        } else {
+            root_dir()
+        })
+        .unwrap()
+        .display()
+    );
     let int = read_json(&dir.join("sim/internals.json")).unwrap();
     let meta = read_json(&dir.join("meta.json")).unwrap();
     let seed = meta["seed"].as_i64().unwrap() as i32;
     let tree = load_tree(dir);
     let n_subs = load_nsubs(dir);
     let n_snps = int["gen_size"].as_u64().unwrap() as usize;
-    let sim = NullSimulation::plan(&tree, n_snps, &n_subs, Some(seed), &SimOptions::default())
+    // upstream R's edge order is not a valid root-to-tips order for some trees (see tree.json)
+    let t_json = read_json(&dir.join("tree.json")).expect("tree.json");
+    let upstream_order_bug = !reference && t_json["x_topdown_ok"].as_bool() == Some(false);
+    let opts = SimOptions {
+        strict_r_edge_order: upstream_order_bug,
+        ..SimOptions::default()
+    };
+    let sim = NullSimulation::plan(&tree, n_snps, &n_subs, Some(seed), &opts)
         .unwrap_or_else(|e| panic!("{name}: plan failed: {e}"));
 
     // gen.root, n.mts
@@ -141,8 +184,8 @@ fn check(dir: &Path) -> String {
     assert_eq!(sim.n_mts(), &n_mts[..], "{name}: n.mts");
 
     let gt = int["branch_max_n_mts_gt_l_edge"].as_bool().unwrap();
-    if gt {
-        // R's own behaviour is invalid here: only check invariants
+    if gt && !reference {
+        // upstream R's own behaviour is invalid here: only check invariants
         for (l, &m) in n_mts.iter().enumerate().take(n_snps) {
             assert_eq!(sim.edges(l).len(), m as usize);
         }
@@ -212,7 +255,12 @@ fn check(dir: &Path) -> String {
                 .map(|n| clean.row_index(n).expect("clean row"))
                 .collect();
             let clean = clean.select_rows(&order).unwrap();
-            apply_na_mask(&mut m2, &clean, 0).unwrap();
+            if reference {
+                apply_na_mask(&mut m2, &clean, 0).unwrap();
+            } else {
+                // identical to the intended mask except R's matrix-simplification quirk
+                apply_na_mask_strict_r(&mut m2, &clean).unwrap();
+            }
             for r in 0..m2.n_rows() {
                 let rr = masked.row_index(&m2.row_names()[r]).unwrap();
                 for j in 0..m2.n_cols() {

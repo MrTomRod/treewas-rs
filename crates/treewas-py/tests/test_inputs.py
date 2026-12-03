@@ -157,7 +157,7 @@ def test_bad_options(base):
         {"p_value_correct": "x"},
         {"phen_type": "x"},
         {"n_subs": "x"},
-        {"seed": 2**40},
+        {"seed": 2**40, "mode": "reference-r"},
     ):
         with pytest.raises(treewas.TreeWasError):
             treewas.treewas(df, phen, tree, **{**kw, **bad})

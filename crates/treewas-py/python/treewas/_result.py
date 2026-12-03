@@ -229,6 +229,11 @@ class TreeWasResult:
     snps_sim: Optional[npt.NDArray[np.uint8]] = None
     snps_sim_rec: Optional[FloatArray] = None
     timings: dict[str, float] = field(default_factory=dict)
+    #: the seed actually used (the given one, or the one drawn when none was
+    #: given): rerunning with it reproduces the run
+    seed: int = 0
+    #: ``"native"``, ``"reference-r"`` or ``"upstream-r"``
+    mode: str = "native"
 
     def __getitem__(self, test: str) -> TestResult:
         return self.tests[test]

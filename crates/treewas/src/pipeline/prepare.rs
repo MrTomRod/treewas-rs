@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::{PhenKind, PhenType, RemovedIndividual, RemovedLocus, TreeWasOptions};
+use super::{PhenKind, PhenTransform, PhenType, RemovedIndividual, RemovedLocus, TreeWasOptions};
 use crate::asr::AsrMethod;
 use crate::data::{NA, Phenotype, SnpMatrix};
 use crate::error::{Error, Result};
@@ -100,6 +100,7 @@ pub(crate) fn prepare(
     let mut warnings: Vec<String> = Vec::new();
     let mut notices: Vec<String> = Vec::new();
     let n_input_loci = snps_in.n_cols();
+    let phen_in = apply_transform(phen_in, opts)?;
 
     // ---- tree: pruningwise, rooted (midpoint if not)
     let mut tree = tree_in.prepare_like_treewas()?;
@@ -243,6 +244,44 @@ pub(crate) fn prepare(
     })
 }
 
+/// `phen_transform = rank`: `rank(x, ties.method = "average")` of the
+/// non-missing values (infinite values are ranked like any other).
+fn apply_transform(phen: Phenotype, opts: &TreeWasOptions) -> Result<Phenotype> {
+    if opts.phen_transform != PhenTransform::Rank {
+        return Ok(phen);
+    }
+    if !phen.is_numeric() {
+        return Err(Error::InvalidData(
+            "phen_transform = rank needs a numeric phenotype".into(),
+        ));
+    }
+    let idx: Vec<usize> = (0..phen.len()).filter(|&i| !phen.is_missing(i)).collect();
+    let vals: Vec<f64> = idx
+        .iter()
+        .map(|&i| phen.value(i).unwrap_or(f64::NAN))
+        .collect();
+    let mut order: Vec<usize> = (0..vals.len()).collect();
+    order.sort_by(|&a, &b| vals[a].total_cmp(&vals[b]));
+    let mut rank = vec![0.0; vals.len()];
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i;
+        while j + 1 < order.len() && vals[order[j + 1]] == vals[order[i]] {
+            j += 1;
+        }
+        let r = (i + j) as f64 / 2.0 + 1.0;
+        for &o in &order[i..=j] {
+            rank[o] = r;
+        }
+        i = j + 1;
+    }
+    let mut out = vec![f64::NAN; phen.len()];
+    for (k, &i) in idx.iter().enumerate() {
+        out[i] = rank[k];
+    }
+    Phenotype::from_numeric(phen.names().to_vec(), out)
+}
+
 struct Typed {
     values: Vec<f64>,
     phen_type: Option<PhenType>,
@@ -263,11 +302,11 @@ fn numeric_ranks(v: &[f64]) -> Vec<f64> {
 /// The "Handle phen" block: conversion to the numeric vector used by the
 /// association tests and the choice of reconstruction method.
 ///
-/// R quirk (reproduced by default, see
-/// [`TreeWasOptions::keep_numeric_phen_values`]): for phenotypes with more
-/// than two distinct values the numeric vector is *always* replaced by the
-/// factor codes `as.numeric(as.factor(.))` (misplaced brace), so a continuous
-/// phenotype enters the analysis as its (tie-sharing) ranks.
+/// Upstream R quirk (only in [`Mode::UpstreamR`](super::Mode)): for phenotypes
+/// with more than two distinct values the numeric vector is *always* replaced
+/// by the factor codes `as.numeric(as.factor(.))` (a misplaced line), so a
+/// continuous phenotype enters the analysis as its (tie-sharing) dense ranks.
+/// Reference R and Native use the values as given.
 fn type_phenotype(
     phen: &Phenotype,
     phen_input: &Phenotype,
@@ -284,6 +323,15 @@ fn type_phenotype(
         ));
     }
     let numeric = phen.is_numeric();
+    if numeric
+        && (0..n).any(|i| phen.value(i).is_some_and(f64::is_infinite))
+        && !(opts.mode.is_upstream() && n_levs > 2)
+    {
+        return Err(Error::InvalidData(
+            "the phenotype contains infinite values; remove them or use phen_transform = rank"
+                .into(),
+        ));
+    }
     let mut phen_type = opts.phen_type;
     // codes of the non-numeric branch: index in the levels of the *input*
     // factor (unused levels keep their place)
@@ -317,10 +365,11 @@ fn type_phenotype(
     } else {
         values = if numeric {
             let v = numeric_values(phen);
-            if opts.keep_numeric_phen_values {
-                v
-            } else {
+            if opts.mode.is_upstream() {
+                // upstream R bug: the numeric phenotype is replaced by its dense ranks
                 numeric_ranks(&v)
+            } else {
+                v
             }
         } else {
             phen_type = Some(PhenType::Categorical);

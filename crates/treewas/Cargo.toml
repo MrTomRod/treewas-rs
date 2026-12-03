@@ -15,6 +15,9 @@ csv.workspace = true
 flate2.workspace = true
 rand_mt.workspace = true
 log = "0.4"
+rand = "0.10.4"
+rand_chacha = "0.10.0"
+rand_distr = "0.6.0"
 
 [dev-dependencies]
 serde_json = { workspace = true, features = ["float_roundtrip"] }

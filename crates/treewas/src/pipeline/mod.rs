@@ -69,8 +69,8 @@ use crate::error::{Error, Result};
 use crate::rstats::SumMode;
 use crate::scores::{Edges, ScoreContext, ScoreOptions, Test};
 use crate::significance::{
-    BinaryCounts, NanPolicy, SigExtra, SigOptions, SigTable, binary_counts, categorical_counts,
-    get_sig_snps,
+    BinaryCounts, NanPolicy, PValueKind, SigExtra, SigOptions, SigTable, binary_counts,
+    categorical_counts, get_sig_snps,
 };
 use crate::simulate::{NSubs, NullSimulation, SimOptions};
 use crate::tree::{Order, Tree};
@@ -107,15 +107,82 @@ pub enum PhenKind {
     Categorical,
 }
 
+/// Implementation family (the compatibility design).
+///
+/// All three modes run **one** pipeline with the same statistical method;
+/// they differ in a few swappable components (table in the crate README):
+///
+/// | component | `Native` | `ReferenceR` | `UpstreamR` |
+/// |---|---|---|---|
+/// | random draws | ChaCha8, independent per-locus streams, any `u64` seed, independent of thread count | R's Mersenne Twister stream, R's draw order and reseeding points (`i32` seed) | as `ReferenceR` |
+/// | null simulation | [`crate::simulate::NullSimulation::plan_native`] | `NullSimulation::plan` | `plan` + R's invalid edge order |
+/// | score sums | plain/double-double | R's 80-bit `colSums` emulated | as `ReferenceR` |
+/// | p-values | Monte-Carlo `(1+#≥)/(n+1)` with tie tolerance | `1 - ecdf` | as `ReferenceR` |
+/// | numeric phenotype > 2 levels | values as given | values as given | dense ranks (bug) |
+/// | ambiguous ACCTRAN states | fixed rule | fixed rule | numeric real / logical simulated, asymmetric NA rule |
+/// | polytomies | exact n-ary Fitch | exact n-ary Fitch | R's edge-pair traversal |
+/// | NA mask for equal NA counts | intended | intended | R's scrambled pattern |
+/// | categorical: constant locus, NaN null | score 0 / dropped | score 0 / dropped | error |
+/// | categorical pairwise step | fixed (aligned, by locus position) | fixed | R's bugs |
+///
+/// *Reference R* is treeWAS + phangorn with the patches of
+/// `validation/patches/` (every bug fixed here has a patch); *upstream R* is the
+/// unpatched package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The same method as reference R, implemented the natural Rust way
+    /// (default).
+    #[default]
+    Native,
+    /// Bit-reproducible against reference R for the same seed.
+    ReferenceR,
+    /// Additionally replays the bugs of upstream (unpatched) R.
+    UpstreamR,
+}
+
+impl Mode {
+    /// `true` for the two R-compatibility modes.
+    pub fn is_r(self) -> bool {
+        self != Mode::Native
+    }
+    /// `true` for [`Mode::UpstreamR`].
+    pub fn is_upstream(self) -> bool {
+        self == Mode::UpstreamR
+    }
+}
+
+/// Transformation of a numeric phenotype before the analysis (the vignette's
+/// `phen.cont.rank`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PhenTransform {
+    /// Use the values as given.
+    #[default]
+    None,
+    /// Replace by `rank(x, ties.method = "average")`.
+    Rank,
+}
+
 /// Options of [`treewas`] (the arguments of R's `treeWAS()` that matter for
 /// the computation; plotting, tree building and chunking are not ported).
 #[derive(Clone, Debug)]
 pub struct TreeWasOptions {
+    /// Implementation family, see [`Mode`] (default [`Mode::Native`]).
+    pub mode: Mode,
     /// `phen.type` (`None` = infer).
     pub phen_type: Option<PhenType>,
-    /// `n.subs`: distribution (or Poisson mean) of substitutions per
-    /// simulated locus.  `None`: computed from Fitch parsimony of the real
-    /// loci.
+    /// Transformation of numeric phenotypes (default none).
+    ///
+    /// *Upstream R* always replaced numeric phenotypes with more than two
+    /// levels by the dense ranks of their distinct values (a misplaced line;
+    /// patch 0008 of the treeWAS series): [`Mode::UpstreamR`] does so too, on
+    /// top of this transformation.
+    pub phen_transform: PhenTransform,
+    /// `n.subs`: distribution of substitutions per simulated locus
+    /// ([`NSubs::from_counts`]: entry `i` = weight of `i + 1` substitutions),
+    /// or an explicit Poisson mean ([`NSubs::Poisson`], not an R driver
+    /// feature).  As in R's `treeWAS()`, a *single number* is a distribution
+    /// with one class (every locus gets exactly one substitution; the value
+    /// is irrelevant).  `None`: computed from Fitch parsimony of the real loci.
     pub n_subs: Option<NSubs>,
     /// `n.snps.sim`: number of simulated loci (`None` = 10 × the number of
     /// loci after cleaning).  A value that equals the *input* number of loci
@@ -140,46 +207,17 @@ pub struct TreeWasOptions {
     pub p_value_correct: Correction,
     /// `p.value.by`.
     pub p_value_by: By,
-    /// `seed` (`None` = a random seed is drawn; no R parity then).
-    pub seed: Option<i32>,
-    /// Reproduce upstream R wherever the default behaviour deliberately differs
-    /// (bugs fixed): ambiguous ACCTRAN states (see below), R's edge order in the simulation, R's scrambled NA mask
-    /// for equal NA counts, ACCTRAN's edge-pair traversal on multifurcating
-    /// trees, errors on `NaN` null scores and monomorphic categorical loci,
-    /// and the pairwise step's use of locus names as indices and of the
-    /// input-order phenotype.
-    ///
-    /// **Ambiguous reconstructed states (fixed R).**  Upstream R reconstructs real
-    /// and simulated loci inconsistently: the real matrix is numeric, so
-    /// ambiguous nodes keep fractional values, but the simulated matrix is
-    /// logical and `as.logical` turns every fractional value into 1; and with
-    /// missing data (a third state) the node value, the raw "state 1" column of
-    /// the normalised state set, is asymmetric (`{1,NA}`→1/2, `{0,NA}`→0,
-    /// `{0,1,NA}`→1/3).  By default the *fixed* rule is used for real and
-    /// simulated loci alike: the weight of state 1 among the non-missing states
-    /// (`{0,1}`→1/2, `{1,NA}`→1, `{0,NA}`→0, `{0,1,NA}`→1/2, `{NA}`→`NA`), no
-    /// coercion (see `validation/patches/0001-consistent-ambiguous-asr.patch`).
-    /// Without missing data the only change is that simulated loci keep
-    /// `1/2` where upstream has 1.  `strict_r` restores upstream exactly.  R's random `multi2di` inside the Fitch score
-    /// cannot be replayed from the pipeline: supply [`Self::n_subs`] for
-    /// multifurcating trees.
-    pub strict_r: bool,
-    /// *Strict mode only* (no effect unless [`Self::strict_r`]): emulate R's
-    /// handling of logical or character genotype input, which the driver
-    /// converts to a logical matrix, so that the real loci are coerced like the
-    /// simulated ones (`as.logical` turns ambiguous ACCTRAN states into 1).  The
-    /// readers of [`crate::io`] produce numbers (R's numeric case), hence the
-    /// default `false`.
+    /// `seed`.  `None`: a seed is drawn and reported in
+    /// [`TreeWasResult::seed`], so the run can be reproduced.  `Native`
+    /// accepts any `u64`; the R modes need a value that fits an `i32`.
+    pub seed: Option<u64>,
+    /// *[`Mode::UpstreamR`] only*: emulate R's handling of logical or
+    /// character genotype input, which the driver converts to a logical matrix,
+    /// so that the real loci are coerced like the simulated ones
+    /// (`as.logical` turns ambiguous ACCTRAN states into 1).  The readers of
+    /// [`crate::io`] produce numbers (R's numeric case), hence the default
+    /// `false`.
     pub logical_input: bool,
-    /// Keep the actual numeric phenotype values for phenotypes with more than
-    /// two levels.
-    ///
-    /// **R quirk (default `false` = reproduce R):** due to a misplaced brace
-    /// R replaces *every* numeric phenotype with more than two distinct
-    /// values by its factor codes (`as.numeric(as.factor(.))`), i.e. by the
-    /// ranks of the distinct values; a continuous phenotype is analysed
-    /// (reconstructed and scored) as ranks.
-    pub keep_numeric_phen_values: bool,
     /// Run the pairwise post-hoc tests for categorical phenotypes.
     pub pairwise: bool,
     /// Also return the simulated tip matrix and reconstructions (memory
@@ -189,19 +227,22 @@ pub struct TreeWasOptions {
     pub keep_reconstruction: bool,
     /// Keep the null scores of the pairwise tests in the result.
     pub keep_pairwise_null: bool,
-    /// Accumulation mode of the score sums ([`SumMode::R80`] is bit-exact
-    /// with R but slower).
-    pub sum_mode: SumMode,
+    /// Accumulation mode of the score sums.  `None`: [`SumMode::Fast`] in
+    /// `Native`, [`SumMode::R80`] (R's 80-bit `colSums`, bit-exact but slower)
+    /// in the R modes.
+    pub sum_mode: Option<SumMode>,
     /// Number of worker threads (`None` = rayon's default / global pool).
     pub threads: Option<usize>,
-    /// Further simulation options (`strict_r` overrides the edge order).
+    /// Further simulation options (the edge order of `UpstreamR` overrides).
     pub sim: SimOptions,
 }
 
 impl Default for TreeWasOptions {
     fn default() -> Self {
         TreeWasOptions {
+            mode: Mode::Native,
             phen_type: None,
+            phen_transform: PhenTransform::None,
             n_subs: None,
             n_snps_sim: None,
             tests: Test::ALL.to_vec(),
@@ -214,14 +255,12 @@ impl Default for TreeWasOptions {
             p_value_correct: Correction::Bonferroni,
             p_value_by: By::Count,
             seed: None,
-            strict_r: false,
             logical_input: false,
-            keep_numeric_phen_values: false,
             pairwise: true,
             keep_simulated: false,
             keep_reconstruction: false,
             keep_pairwise_null: false,
-            sum_mode: SumMode::Fast,
+            sum_mode: None,
             threads: None,
             sim: SimOptions::default(),
         }
@@ -351,6 +390,11 @@ pub struct TreeWasResult {
     pub snps_sim_rec: Option<RecMatrix>,
     /// The simulation plan (edges hit per locus etc.).
     pub simulation: NullSimulation,
+    /// The seed actually used (the given one, or the one drawn when none was
+    /// given): rerunning with it reproduces the run.
+    pub seed: u64,
+    /// The mode the run used.
+    pub mode: Mode,
     /// Timings.
     pub timings: Timings,
 }
@@ -433,15 +477,41 @@ pub fn treewas(
     tree: Tree,
     opts: &TreeWasOptions,
 ) -> Result<TreeWasResult> {
+    run_in_pool(snps, phen, tree, opts, None)
+}
+
+/// [`treewas`] with a given null simulation instead of drawing one (the
+/// `n_snps_sim`, `n_subs` and `seed` options are then not used for the
+/// simulation).  Lets a test feed the draws of one generator (e.g.
+/// [`Mode::ReferenceR`]'s) through another mode's downstream computations.
+/// The plan must have been made for this tree (after the driver's cleaning,
+/// i.e. the same individuals).
+pub fn treewas_with_simulation(
+    snps: SnpMatrix,
+    phen: Phenotype,
+    tree: Tree,
+    opts: &TreeWasOptions,
+    simulation: NullSimulation,
+) -> Result<TreeWasResult> {
+    run_in_pool(snps, phen, tree, opts, Some(simulation))
+}
+
+fn run_in_pool(
+    snps: SnpMatrix,
+    phen: Phenotype,
+    tree: Tree,
+    opts: &TreeWasOptions,
+    injected: Option<NullSimulation>,
+) -> Result<TreeWasResult> {
     match opts.threads {
         Some(n) if n > 0 => {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(n)
                 .build()
                 .map_err(|e| Error::InvalidArgument(format!("cannot build thread pool: {e}")))?;
-            pool.install(|| treewas_impl(snps, phen, tree, opts))
+            pool.install(|| treewas_impl(snps, phen, tree, opts, injected))
         }
-        _ => treewas_impl(snps, phen, tree, opts),
+        _ => treewas_impl(snps, phen, tree, opts, injected),
     }
 }
 
@@ -450,8 +520,28 @@ fn treewas_impl(
     phen_in: Phenotype,
     tree_in: Tree,
     opts: &TreeWasOptions,
+    injected: Option<NullSimulation>,
 ) -> Result<TreeWasResult> {
     let t_start = Instant::now();
+    let up = opts.mode.is_upstream();
+    // seed: Native any u64, the R modes an i32; none given -> draw and report
+    let seed_used: u64 = match opts.seed {
+        Some(s) => s,
+        None => {
+            if opts.mode.is_r() {
+                crate::simulate::random_seed() as u64
+            } else {
+                ((crate::simulate::random_seed() as u64) << 32)
+                    | crate::simulate::random_seed() as u64
+            }
+        }
+    };
+    if opts.mode.is_r() && seed_used > i32::MAX as u64 {
+        return Err(Error::InvalidArgument(format!(
+            "the R modes need a seed that fits an i32 (<= {}), got {seed_used}",
+            i32::MAX
+        )));
+    }
     let mut timings = Timings::default();
     // ---- arguments
     let mut tests: Vec<Test> = Vec::new();
@@ -479,7 +569,7 @@ fn treewas_impl(
     timings.prepare = secs(t0);
     let mut warnings = std::mem::take(&mut prep.warnings);
     let mut notices = std::mem::take(&mut prep.notices);
-    let mode = if opts.strict_r {
+    let mode = if up {
         PolytomyMode::StrictR
     } else {
         PolytomyMode::Exact
@@ -490,6 +580,20 @@ fn treewas_impl(
         prep.snps.n_cols(),
         prep.kind
     );
+
+    // upstream R: phangorn's ptree() fails (ACCTRAN of the SNPs has no fallback) on a tree with
+    // exactly one edge leading to an internal node
+    if up
+        && need_rec
+        && opts.snps_reconstruction == AsrType::Parsimony
+        && crate::asr::parsimony::r_acctran_fails(&prep.tree)
+    {
+        return Err(Error::InvalidTree(
+            "upstream R: phangorn::pace(type = \"ACCTRAN\") fails (\"Not a matrix\") on a tree \
+             with exactly one edge to an internal node"
+                .into(),
+        ));
+    }
 
     // ---- phenotype reconstruction
     let t0 = Instant::now();
@@ -570,24 +674,53 @@ fn treewas_impl(
     if n_sim == 0 {
         return Err(Error::InvalidArgument("n_snps_sim must be positive".into()));
     }
+    if n_sim > crate::simulate::MAX_SIM_LOCI {
+        return Err(Error::InvalidArgument(format!(
+            "n_snps_sim = {n_sim} is too large (limit {})",
+            crate::simulate::MAX_SIM_LOCI
+        )));
+    }
 
     // ---- 1) null simulation plan
     let t0 = Instant::now();
     log::info!("planning the simulation of {n_sim} null loci");
     let sim_opts = SimOptions {
-        strict_r_edge_order: opts.strict_r || opts.sim.strict_r_edge_order,
+        strict_r_edge_order: up || opts.sim.strict_r_edge_order,
         ..opts.sim
     };
-    let sim = NullSimulation::plan(&prep.tree, n_sim, &n_subs, opts.seed, &sim_opts)?;
+    let sim = match injected {
+        Some(sim) => {
+            if sim.n_tips() != prep.tree.n_tips {
+                return Err(Error::InvalidArgument(
+                    "the supplied simulation was made for a different number of individuals".into(),
+                ));
+            }
+            sim
+        }
+        None if opts.mode.is_r() => NullSimulation::plan(
+            &prep.tree,
+            n_sim,
+            &n_subs,
+            Some(seed_used as i32),
+            &sim_opts,
+        )?,
+        None => NullSimulation::plan_native(&prep.tree, n_sim, &n_subs, seed_used, &sim_opts)?,
+    };
+    let n_sim = sim.n_snps();
     timings.plan = secs(t0);
 
     // ---- scoring contexts
+    let sum_mode = opts.sum_mode.unwrap_or(if opts.mode.is_r() {
+        SumMode::R80
+    } else {
+        SumMode::Fast
+    });
     let ctg = prep.phen_type_var == Some(PhenType::Categorical);
     let score_opts = ScoreOptions {
         correct_prop: opts.correct_prop,
         categorical: ctg,
-        sum_mode: opts.sum_mode,
-        strict_r: opts.strict_r,
+        sum_mode,
+        strict_r: up,
     };
     let edges = Edges::from_tree(&prep.tree)?;
     let rec_values: Option<&[f64]> = phen_rec.as_ref().map(|r| r.values.as_slice());
@@ -619,7 +752,7 @@ fn treewas_impl(
     // loci; strict R: numeric real / logical simulated matrix, raw state column
     let acctran = |levels: SnpLevels, logical: bool| -> Result<Acctran> {
         let k = Acctran::new(&prep.tree, levels, mode)?;
-        Ok(if opts.strict_r {
+        Ok(if up {
             k.logical_output(logical)
         } else {
             k.fixed_ambiguity(true)
@@ -645,6 +778,13 @@ fn treewas_impl(
         "real loci",
     )?;
     timings.real = secs(t0);
+    if up && ctg && real.scores.iter().flatten().any(|v| v.is_nan()) {
+        return Err(Error::InvalidData(
+            "chisq.test: 'x' and 'y' must have at least 2 levels (a locus is monomorphic); \
+             upstream R stops here"
+                .into(),
+        ));
+    }
     let snps_rec = real.rec.map(|data| RecMatrix {
         n_nodes: prep.tree.n_nodes(),
         n_cols: n_clean,
@@ -653,7 +793,7 @@ fn treewas_impl(
 
     // ---- 3) simulated loci
     let t0 = Instant::now();
-    let mask = SimMask::new(&prep.snps, opts.strict_r);
+    let mask = SimMask::new(&prep.snps, up);
     let sim_levels = SnpLevels {
         has0: true,
         has1: true,
@@ -682,6 +822,13 @@ fn treewas_impl(
         "simulated loci",
     )?;
     timings.null = secs(t0);
+    if up && ctg && nulls.scores.iter().flatten().any(|v| v.is_nan()) {
+        return Err(Error::InvalidData(
+            "chisq.test: 'x' and 'y' must have at least 2 levels (a simulated locus is \
+             monomorphic); upstream R stops here"
+                .into(),
+        ));
+    }
     let (snps_sim, snps_sim_rec) = if opts.keep_simulated {
         let cols: Vec<String> = (1..=n_sim).map(|i| i.to_string()).collect();
         let m = match nulls.tips {
@@ -705,33 +852,37 @@ fn treewas_impl(
         correction: opts.p_value_correct,
         by: opts.p_value_by,
         n_tests: 1,
-        nan_policy: if opts.strict_r {
+        nan_policy: if up {
             NanPolicy::Error
         } else {
             NanPolicy::Drop
+        },
+        pvalue: if opts.mode == Mode::Native {
+            PValueKind::MonteCarlo
+        } else {
+            PValueKind::R
         },
     };
     let input_levels = prep.phen_input.levels();
     // phenotype of the rows of the contingency table (categorical): tree
     // aligned (default) or input order as in R (strict, if sizes agree)
-    let cat_rows: Vec<Option<usize>> =
-        if opts.strict_r && prep.phen_input.len() == prep.snps.n_rows() {
-            (0..prep.phen_input.len())
-                .map(|i| {
-                    prep.phen_input
-                        .raw(i)
-                        .and_then(|r| input_levels.iter().position(|l| l == r))
-                })
-                .collect()
-        } else {
-            (0..prep.phen_aligned.len())
-                .map(|i| {
-                    prep.phen_aligned
-                        .raw(i)
-                        .and_then(|r| input_levels.iter().position(|l| l == r))
-                })
-                .collect()
-        };
+    let cat_rows: Vec<Option<usize>> = if up && prep.phen_input.len() == prep.snps.n_rows() {
+        (0..prep.phen_input.len())
+            .map(|i| {
+                prep.phen_input
+                    .raw(i)
+                    .and_then(|r| input_levels.iter().position(|l| l == r))
+            })
+            .collect()
+    } else {
+        (0..prep.phen_aligned.len())
+            .map(|i| {
+                prep.phen_aligned
+                    .raw(i)
+                    .and_then(|r| input_levels.iter().position(|l| l == r))
+            })
+            .collect()
+    };
     let names: Vec<String> = prep.snps.col_names().to_vec();
     let mut results: Vec<TestResult> = Vec::new();
     for (ti, &t) in tests.iter().enumerate() {
@@ -796,8 +947,8 @@ fn treewas_impl(
                 recon_real: recon_real.as_ref(),
                 recon_sim: recon_sim.as_ref(),
                 sig: sig_opts,
-                sum_mode: opts.sum_mode,
-                strict: opts.strict_r,
+                sum_mode,
+                strict: up,
                 keep_null: opts.keep_pairwise_null,
             },
             &mut warnings,
@@ -832,6 +983,8 @@ fn treewas_impl(
         snps_sim,
         snps_sim_rec,
         simulation: sim,
+        seed: seed_used,
+        mode: opts.mode,
         timings,
     })
 }

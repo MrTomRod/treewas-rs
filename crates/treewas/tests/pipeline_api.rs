@@ -24,6 +24,7 @@ fn load(name: &str) -> (SnpMatrix, Phenotype, Tree) {
 
 fn opts() -> TreeWasOptions {
     TreeWasOptions {
+        mode: Mode::ReferenceR,
         seed: Some(1),
         ..Default::default()
     }
@@ -65,7 +66,7 @@ fn fixed_ambiguity_rule_differs_from_strict_r_only_in_reconstruction_scores() {
     let (s, p, t) = load("small_na");
     let fixed = treewas(s.clone(), p.clone(), t.clone(), &opts()).unwrap();
     let o = TreeWasOptions {
-        strict_r: true,
+        mode: Mode::UpstreamR,
         ..opts()
     };
     let strict = treewas(s, p, t, &o).unwrap();
@@ -88,7 +89,7 @@ fn without_missing_data_only_simulated_loci_change() {
         p,
         t,
         &TreeWasOptions {
-            strict_r: true,
+            mode: Mode::UpstreamR,
             ..opts()
         },
     )
@@ -204,7 +205,7 @@ fn chunked_ml_reconstruction_equals_one_shot_reconstruction() {
 fn strict_logical_input_coerces_real_loci_like_simulated_ones() {
     let (s, p, t) = load("small_na");
     let strict = TreeWasOptions {
-        strict_r: true,
+        mode: Mode::UpstreamR,
         ..opts()
     };
     let a = treewas(s.clone(), p.clone(), t.clone(), &strict).unwrap();

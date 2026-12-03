@@ -448,6 +448,20 @@ impl Ecdf {
         out
     }
 
+    /// Number of observations `>= q` (`n` for `q = -inf`, `0` for `NaN`).
+    #[inline]
+    pub fn count_ge(&self, q: f64) -> usize {
+        if q.is_nan() {
+            return 0;
+        }
+        self.v.len() - self.v.partition_point(|&a| a < q)
+    }
+
+    /// Largest observation.
+    pub fn max(&self) -> f64 {
+        self.v.last().copied().unwrap_or(f64::NAN)
+    }
+
     /// `1 - ecdf(x)(q)` for every element of `q` (parallel).
     pub fn one_minus_eval(&self, q: &[f64]) -> Vec<f64> {
         q.par_iter().map(|&a| 1.0 - self.eval(a)).collect()

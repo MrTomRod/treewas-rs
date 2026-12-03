@@ -312,9 +312,10 @@ impl Phenotype {
         let values = raw
             .iter()
             .map(|r| {
+                // `Inf`/`-Inf` are numbers (as in R's `as.numeric`); `NaN` is a missing token
                 r.as_ref()
                     .and_then(|s| s.parse::<f64>().ok())
-                    .filter(|v| v.is_finite())
+                    .filter(|v| !v.is_nan())
             })
             .collect();
         Ok(Phenotype { names, raw, values })

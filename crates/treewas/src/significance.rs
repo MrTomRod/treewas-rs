@@ -62,6 +62,34 @@ pub enum By {
     Density,
 }
 
+/// Definition of the p-values (and of the tie handling of the significance
+/// call).
+///
+/// **R's definition** (`1 - ecdf(|null|)(|score|)`, fraction of null scores
+/// *strictly greater*) can be exactly 0 and treats last-bit differences of
+/// tied scores as real differences (scores that "should" be equal differ by an
+/// ulp depending on summation order, so which side of a tie they fall on is
+/// arbitrary).  It is kept for the R compatibility modes.
+///
+/// **Monte-Carlo p-values** (Native): `(1 + #{|null| >= |score|}) / (n_null +
+/// 1)` (Phipson & Smyth 2010): never 0, ties count against significance, and
+/// "equal" means equal up to a relative tolerance of `1e-10` of the largest
+/// null score (real score differences are at least of order `1/n²`, rounding
+/// noise of the sums is `~1e-15`), so rounding noise cannot decide a tie.  The
+/// significance call `|score| > threshold` uses the same tolerance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PValueKind {
+    /// `1 - ecdf(|null|)(|score|)` (R).
+    #[default]
+    R,
+    /// Monte-Carlo p-value with tie tolerance.
+    MonteCarlo,
+}
+
+/// Relative tie tolerance of [`PValueKind::MonteCarlo`] (times the largest
+/// null score).
+pub const TIE_TOLERANCE: f64 = 1e-10;
+
 /// How to treat `NaN` in the null scores (see module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum NanPolicy {
@@ -85,6 +113,8 @@ pub struct SigOptions {
     pub n_tests: usize,
     /// `NaN` handling.
     pub nan_policy: NanPolicy,
+    /// p-value definition.
+    pub pvalue: PValueKind,
 }
 
 impl Default for SigOptions {
@@ -95,6 +125,7 @@ impl Default for SigOptions {
             by: By::Count,
             n_tests: 1,
             nan_policy: NanPolicy::Drop,
+            pvalue: PValueKind::R,
         }
     }
 }
@@ -207,10 +238,30 @@ pub fn get_sig_snps(
         }
     };
     let abs_dat: Vec<f64> = corr_dat.par_iter().map(|v| v.abs()).collect();
-    let p_vals = ecdf_sim.one_minus_eval(&abs_dat);
+    let mc = opts.pvalue == PValueKind::MonteCarlo;
+    let tol = if mc {
+        TIE_TOLERANCE * ecdf_sim.max().max(1e-300)
+    } else {
+        0.0
+    };
+    let n_null = ecdf_sim.n() as f64;
+    let p_vals: Vec<f64> = if mc {
+        abs_dat
+            .par_iter()
+            .map(|&a| {
+                if a.is_nan() {
+                    f64::NAN
+                } else {
+                    (1 + ecdf_sim.count_ge(a - tol)) as f64 / (n_null + 1.0)
+                }
+            })
+            .collect()
+    } else {
+        ecdf_sim.one_minus_eval(&abs_dat)
+    };
     // which(abs(corr.dat) > thresh): NaN compares false
     let mut idx: Vec<usize> = (0..abs_dat.len())
-        .filter(|&i| abs_dat[i] > threshold)
+        .filter(|&i| abs_dat[i] > threshold + tol)
         .collect();
     let sub: Vec<f64> = idx.iter().map(|&i| abs_dat[i]).collect();
     let ord = order_decreasing(&sub);
@@ -222,7 +273,11 @@ pub fn get_sig_snps(
         sig_p_vals: idx.iter().map(|&i| p_vals[i]).collect(),
         sig_indices: idx,
         p_vals,
-        min_p: 1.0 / ecdf_sim.n() as f64,
+        min_p: if mc {
+            1.0 / (n_null + 1.0)
+        } else {
+            1.0 / n_null
+        },
         n_nan_sim,
         n_nan_dat,
     })

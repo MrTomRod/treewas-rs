@@ -14,7 +14,7 @@ import treewas
 ROOT = Path(__file__).resolve().parents[3]
 DATASETS = ROOT / "validation" / "datasets"
 FIXTURES = ROOT / "crates" / "treewas" / "tests" / "fixtures" / "pipeline"
-FIXED = ROOT / "crates" / "treewas" / "tests" / "fixtures" / "pipeline_fixed"
+REFERENCE = ROOT / "crates" / "treewas" / "tests" / "fixtures" / "pipeline_reference"
 
 
 def dataset(name: str):
@@ -29,9 +29,19 @@ def dataset(name: str):
 
 
 def fixture_json(fixture: str, name: str, root: Path = FIXTURES):
-    path = root / fixture / name
-    if not path.exists() and not name.endswith(".gz"):
-        path = path.with_name(name + ".gz")  # large fixtures are gzipped
+    """A fixture file; in the reference directory, files identical to upstream's
+    are not stored and are read from ``pipeline/``."""
+    candidates = [root / fixture / name]
+    if root == REFERENCE:
+        candidates.append(FIXTURES / fixture / name)
+    for path in candidates:
+        for p in (path, path.with_name(path.name + ".gz")):  # large fixtures are gzipped
+            if p.exists():
+                path = p
+                break
+        else:
+            continue
+        break
     opener = gzip.open if path.name.endswith(".gz") else open
     with opener(path, "rt") as fh:
         return json.load(fh)

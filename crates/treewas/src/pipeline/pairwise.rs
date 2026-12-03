@@ -6,32 +6,31 @@
 //! `correct.prop = TRUE`, `categorical = FALSE`; the phenotype is recoded to
 //! 0/1 for the pair and every other individual/node becomes `NA`.
 //!
-//! # R details reproduced
+//! # Behaviour (reference R and Native)
 //!
-//! * For the terminal test only the individuals of the pair are used
-//!   (`r.toKeep`); once the simultaneous test has been processed the code
-//!   keeps *all* rows (`r.toKeep <- 1:length(ph)` is assigned inside the test
-//!   loop and persists), so the subsequent test and the contingency table of
-//!   the result use every individual.  The reconstruction-based tests always
-//!   use all nodes here (R's subsetting of reconstruction rows by pair is only
-//!   well defined when the simultaneous test is run too, which is the
-//!   default).
+//! * The terminal test uses the individuals of the pair; the simultaneous and
+//!   subsequent tests use all nodes (with `NA` outside the pair); the
+//!   contingency table counts the individuals of the pair.
 //! * `NA` scores are replaced by 0 before thresholds are computed.
-//! * Pairs come from `combn(unique(phen.rec))` in node order.
+//! * The pairs are the combinations of the phenotype levels in order of first
+//!   appearance at the tips (`combn(unique(phen.rec))` in R: every level occurs
+//!   at the tips, which come first), so no reconstruction is needed for a
+//!   terminal-only run.
+//! * The analysed loci are the significant loci, found by name.
 //!
-//! # R bugs fixed (default) / reproduced ([`TreeWasOptions::strict_r`])
+//! # Upstream R bugs (only [`Mode::UpstreamR`](super::Mode))
 //!
-//! * R takes the significant *locus names*, coerces them with `as.numeric`
-//!   and uses them as column indices: with non-numeric names the whole step
-//!   is silently skipped, with numeric names that differ from the column
-//!   position it analyses other loci.  Default: the loci are looked up by
-//!   name.  Strict: the R behaviour (skip + warning when names are not
-//!   numbers).
+//! * R coerces the significant *locus names* with `as.numeric` and uses them
+//!   as column indices: with non-numeric names the whole step is silently
+//!   skipped, with numeric names that differ from the column position it
+//!   analyses other loci.
 //! * R subsets the genotype rows (tree order) with positions computed from the
-//!   phenotype in *input* order.  Default: both are aligned to the tree.
-//!   Strict: the input order is used positionally (only possible when no
-//!   individual was removed; otherwise the aligned order is used and a
-//!   warning is issued).
+//!   phenotype in *input* order (replayed positionally when no individual was
+//!   removed, else the aligned order is used with a warning).
+//! * Once the simultaneous test has been processed all rows stay selected for
+//!   the following tests and the contingency table (a leaked `r.toKeep`).
+//! * R fails when only the terminal test is requested (the pairs come from the
+//!   phenotype reconstruction); not replayed.
 
 use super::engine::{Job, JobInput, Recon, SimMask, TipSource, run};
 use super::prepare::Prepared;
@@ -183,11 +182,6 @@ pub(crate) fn run_pairwise(
     if sig.is_empty() {
         return Ok(None);
     }
-    let Some(phen_rec) = inp.phen_rec else {
-        return Err(Error::InvalidArgument(
-            "pairwise tests need the phenotype reconstruction".into(),
-        ));
-    };
     let n = inp.tree.n_tips;
     let nn = inp.tree.n_nodes();
     // ---- labels
@@ -207,11 +201,19 @@ pub(crate) fn run_pairwise(
             .map(|i| prep.phen_aligned.raw(i).map(str::to_string))
             .collect()
     };
-    let pr_lab: Vec<Option<String>> = phen_rec.iter().map(|&v| label_of(prep, v)).collect();
+    // node labels (only the simultaneous / subsequent tests need them)
+    let pr_lab: Vec<Option<String>> = match inp.phen_rec {
+        Some(rec) => rec.iter().map(|&v| label_of(prep, v)).collect(),
+        None => Vec::new(),
+    };
+    // the pairs: levels in order of first appearance at the tips (= `unique(phen.rec)`, since every
+    // level occurs at the tips, which come first; no reconstruction needed)
     let mut uniq: Vec<String> = Vec::new();
-    for l in pr_lab.iter().flatten() {
-        if !uniq.contains(l) {
-            uniq.push(l.clone());
+    for i in 0..n {
+        if let Some(l) = prep.phen_aligned.raw(i)
+            && !uniq.iter().any(|u| u == l)
+        {
+            uniq.push(l.to_string());
         }
     }
     if uniq.len() < 2 {
@@ -243,10 +245,17 @@ pub(crate) fn run_pairwise(
             .collect();
         let ph = code_pair(&ph_mask, pair);
         let pr = code_pair(&pr_mask, pair);
+        if pr.is_empty() && inp.tests.iter().any(|t| t.uses_reconstruction()) {
+            return Err(Error::InvalidArgument(
+                "pairwise tests need the phenotype reconstruction".into(),
+            ));
+        }
         let keep: Vec<usize> = (0..n).filter(|&i| !ph[i].is_nan()).collect();
         let mut full = false;
         for &t in inp.tests {
-            if t == Test::Simultaneous {
+            // upstream R: once the simultaneous test has been processed, all rows stay selected
+            // for the following tests and for the contingency table (leaked r.toKeep)
+            if t == Test::Simultaneous && inp.strict {
                 full = true;
             }
             match t {
@@ -269,7 +278,7 @@ pub(crate) fn run_pairwise(
         }
         final_rows.push(if full { (0..n).collect() } else { keep });
     }
-    debug_assert_eq!(pr_lab.len(), nn);
+    let _ = nn;
     let nt = inp.tests.len();
     // ---- scores: real (significant loci) and null (all simulated loci)
     let sub = inp.snps.select_cols(&sig)?;

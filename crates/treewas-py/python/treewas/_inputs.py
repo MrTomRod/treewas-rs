@@ -138,7 +138,8 @@ def _read_text(path: str) -> str:
 
 
 def n_subs_input(n_subs: Any) -> Union[None, float, tuple[list[int], list[float]]]:
-    """``None``, a Poisson mean, or ``(names, counts)`` for the native module."""
+    """``None``, a number (a distribution with one class, as in R's ``treeWAS()``)
+    or ``(names, counts)`` for the native module."""
     if n_subs is None:
         return None
     if isinstance(n_subs, (int, float, np.number)) and not isinstance(n_subs, bool):
@@ -153,7 +154,7 @@ def n_subs_input(n_subs: Any) -> Union[None, float, tuple[list[int], list[float]
         counts = [float(v) for v in n_subs]
         return list(range(1, len(counts) + 1)), counts
     raise TreeWasError(
-        "n_subs must be a number (Poisson mean), a sequence of counts "
+        "n_subs must be a number (one class), a sequence of counts "
         "(loci with 1, 2, ... substitutions) or a mapping {n_substitutions: count}"
     )
 

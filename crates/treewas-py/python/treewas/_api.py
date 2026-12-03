@@ -148,6 +148,8 @@ def _build_result(r: dict[str, Any]) -> TreeWasResult:
         snps_sim=r.get("snps_sim"),
         snps_sim_rec=r.get("snps_sim_rec"),
         timings=dict(r["timings"]),
+        seed=int(r["seed"]),
+        mode=str(r["mode"]),
     )
 
 
@@ -162,31 +164,36 @@ def treewas(
     tests: Sequence[str] = ("terminal", "simultaneous", "subsequent"),
     n_snps_sim: Optional[int] = None,
     n_subs: NSubsLike = None,
+    n_subs_poisson: Optional[float] = None,
     correct_prop: bool = False,
     snps_reconstruction: str = "parsimony",
-    snps_sim_reconstruction: Optional[str] = "parsimony",
+    snps_sim_reconstruction: str = "parsimony",
     phen_reconstruction: Optional[str] = None,
     na_rm: bool = True,
     p_value: float = 0.01,
     p_value_correct: Union[str, bool, None] = "bonf",
     p_value_by: str = "count",
     seed: Optional[int] = None,
-    strict_r: bool = False,
-    keep_numeric_phen: bool = False,
+    mode: str = "native",
+    logical_input: bool = False,
+    phen_transform: str = "none",
     pairwise: bool = True,
     keep_simulated: bool = False,
     keep_reconstruction: bool = False,
     keep_pairwise_null: bool = False,
-    sum_mode: str = "fast",
+    sum_mode: Optional[str] = None,
     threads: Optional[int] = None,
 ) -> TreeWasResult:
     """Run treeWAS (Collins & Didelot 2018) on a genotype matrix, a phenotype
     and a phylogenetic tree.
 
-    This is a port of R's ``treeWAS()`` for a user-supplied tree.  By default
-    it reproduces the R package's results (same ``seed`` gives the same
-    simulated null); R bugs that were fixed are listed in the project
-    documentation and can be switched back with ``strict_r=True``.
+    This is a port of R's ``treeWAS()`` for a user-supplied tree.  ``mode``
+    selects the implementation family: ``"native"`` (default) runs the method
+    of *reference R* (treeWAS + phangorn with the patches of
+    ``validation/patches``) with a modern, thread-count independent random
+    generator and Monte-Carlo p-values; ``"reference-r"`` is bit-reproducible
+    against reference R for the same ``seed``; ``"upstream-r"`` additionally
+    replays the bugs of the unpatched package.
 
     Parameters
     ----------
@@ -215,28 +222,35 @@ def treewas(
     n_snps_sim
         Number of simulated null loci (default 10 x the number of loci).
     n_subs
-        Substitutions per simulated locus: a number (Poisson mean), a
-        sequence ``counts[i]`` = loci with ``i + 1`` substitutions, or a
-        mapping ``{n_substitutions: count}``.  Default: Fitch parsimony of
-        the real loci.
+        Substitutions per simulated locus: a sequence ``counts[i]`` = weight
+        of ``i + 1`` substitutions, or a mapping ``{n_substitutions: count}``.
+        As in R's ``treeWAS()``, a single number is a distribution with one
+        class (every locus gets exactly one substitution).  Default: Fitch
+        parsimony of the real loci.
+    n_subs_poisson
+        Instead of ``n_subs``: draw the number of substitutions per locus
+        from a Poisson distribution with this mean (not an R driver feature).
     correct_prop
         Marginal-corrected (phi) terminal and subsequent scores.
     snps_reconstruction, snps_sim_reconstruction, phen_reconstruction
-        ``"parsimony"`` (ACCTRAN) or ``"ML"``.  ``snps_sim_reconstruction``
-        ``None`` means the same as ``snps_reconstruction``;
-        ``phen_reconstruction`` ``None`` means ``"parsimony"``.
+        ``"parsimony"`` (ACCTRAN) or ``"ML"`` (R's defaults: parsimony;
+        ``phen_reconstruction=None`` means ``"parsimony"``).
     na_rm
         Remove loci with more than 75 % missing values.
     p_value, p_value_correct, p_value_by
         Significance level, correction (``"bonf"``, ``"fdr"``, ``"none"``)
         and threshold by ``"count"`` or ``"density"`` of the null scores.
     seed
-        Random seed (32-bit integer); identical to R's ``seed``.
-    strict_r
-        Reproduce R wherever the default deviates from R (fixed bugs).
-    keep_numeric_phen
-        Analyse the actual numeric phenotype values of continuous
-        phenotypes (R analyses their ranks).
+        Random seed: any non-negative integer in native mode, a 32-bit
+        integer in the R modes.  If omitted a seed is drawn and returned in
+        ``result.seed``.
+    mode
+        ``"native"``, ``"reference-r"`` or ``"upstream-r"`` (see above).
+    logical_input
+        ``"upstream-r"`` only: emulate R's logical/character genotype input.
+    phen_transform
+        ``"none"`` (default) or ``"rank"`` (average ranks of a numeric
+        phenotype, as the vignette's ``phen.cont.rank``).
     pairwise
         Run the pairwise post-hoc tests of categorical phenotypes.
     keep_simulated, keep_reconstruction
@@ -245,7 +259,8 @@ def treewas(
     keep_pairwise_null
         Keep the null scores of the pairwise tests.
     sum_mode
-        ``"r80"`` emulates R's 80-bit sums bit-exactly (slower).
+        ``"fast"`` or ``"r80"`` (R's 80-bit sums, bit-exact but slower);
+        default ``"fast"`` in native mode, ``"r80"`` in the R modes.
     threads
         Number of threads (default: all cores).
 
@@ -278,6 +293,7 @@ def treewas(
         tests=list(tests),
         n_snps_sim=n_snps_sim,
         n_subs=n_subs_input(n_subs),
+        n_subs_poisson=n_subs_poisson,
         correct_prop=correct_prop,
         snps_reconstruction=snps_reconstruction,
         snps_sim_reconstruction=snps_sim_reconstruction,
@@ -287,8 +303,9 @@ def treewas(
         p_value_correct=correction_input(p_value_correct),
         p_value_by=p_value_by,
         seed=seed,
-        strict_r=strict_r,
-        keep_numeric_phen=keep_numeric_phen,
+        mode=mode,
+        logical_input=logical_input,
+        phen_transform=phen_transform,
         pairwise=pairwise,
         keep_simulated=keep_simulated,
         keep_reconstruction=keep_reconstruction,
@@ -385,21 +402,27 @@ class Simulation(NamedTuple):
 def simulate_snps(
     tree: TreeLike,
     n_snps: int,
-    n_subs: Union[float, Sequence[float], Mapping[int, float]],
+    n_subs: Union[None, float, Sequence[float], Mapping[int, float]] = None,
     seed: Optional[int] = None,
     *,
-    strict_r: bool = False,
+    mode: str = "native",
+    poisson_mean: Optional[float] = None,
 ) -> Simulation:
     """Simulate unassociated loci along the tree (port of ``snp.sim``).
 
-    ``n_subs`` is a Poisson mean or a distribution of substitutions per
-    locus (see :func:`treewas.treewas`).  With the same ``seed`` and tree the
-    matrix equals R's ``snp.sim`` output.
+    ``n_subs`` is a distribution of substitutions per locus (see
+    :func:`treewas.treewas`; a single number is a one-class distribution);
+    ``poisson_mean`` instead draws the numbers from a Poisson distribution.
+    With ``mode="reference-r"`` and the same ``seed`` the matrix equals
+    reference R's ``snp.sim`` output (``"upstream-r"``: upstream's, including
+    its invalid edge order).
     """
     ns = n_subs_input(n_subs)
-    if ns is None:
-        raise TreeWasError("n_subs is required")
-    m, names = _treewas.simulate_snps(tree_text(tree), n_snps, ns, seed, strict_r)
+    if ns is None and poisson_mean is None:
+        raise TreeWasError("n_subs (or poisson_mean) is required")
+    m, names = _treewas.simulate_snps(
+        tree_text(tree), n_snps, ns, 1 if seed is None else seed, mode, poisson_mean
+    )
     return Simulation(m, names)
 
 

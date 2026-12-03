@@ -150,7 +150,17 @@ pub(crate) fn run(
     let nn = tree.n_nodes();
     let nj = jobs.len();
     let has_nodes = jobs.iter().any(|j| matches!(j.input, JobInput::Nodes));
-    let mut scores = vec![vec![0.0f64; n_loci]; nj];
+    let mut scores: Vec<Vec<f64>> = Vec::with_capacity(nj);
+    for _ in 0..nj {
+        let mut v: Vec<f64> = Vec::new();
+        v.try_reserve_exact(n_loci).map_err(|_| {
+            crate::error::Error::InvalidArgument(format!(
+                "not enough memory for {n_loci} scores per test"
+            ))
+        })?;
+        v.resize(n_loci, 0.0);
+        scores.push(v);
+    }
     let mut out_tips = keep_tips.then(|| Vec::with_capacity(nt * n_loci));
     let mut out_rec = (keep_rec && has_nodes).then(|| Vec::with_capacity(nn * n_loci));
     if n_loci == 0 || nj == 0 {

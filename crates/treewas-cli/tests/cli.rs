@@ -9,8 +9,15 @@ fn datasets() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../validation/datasets")
 }
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../treewas/tests/fixtures/pipeline")
+/// A fixture file of reference R (falling back to upstream's where identical).
+fn fixture(rel: &str) -> PathBuf {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../treewas/tests/fixtures");
+    let r = base.join("pipeline_reference").join(rel);
+    if r.exists() {
+        r
+    } else {
+        base.join("pipeline").join(rel)
+    }
 }
 
 fn cmd(dataset: &str, out: &Path) -> Command {
@@ -37,7 +44,10 @@ fn json(p: &Path) -> Value {
 fn small_binary_matches_r_fixture() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("res/");
-    cmd("small_binary", &out).assert().success();
+    cmd("small_binary", &out)
+        .args(["--mode", "reference-r"])
+        .assert()
+        .success();
     for f in [
         "loci.tsv",
         "significant.tsv",
@@ -48,7 +58,7 @@ fn small_binary_matches_r_fixture() {
         assert!(out.join(f).exists(), "{f} missing");
     }
     let s = json(&out.join("summary.json"));
-    let want = json(&fixtures().join("small_binary/sig.json"));
+    let want = json(&fixture("small_binary/sig.json"));
     for t in ["terminal", "simultaneous", "subsequent"] {
         let got = s["tests"][t]["threshold"].as_f64().unwrap();
         let w = want[t]["sig_thresh"].as_f64().unwrap();
@@ -79,7 +89,12 @@ fn small_binary_matches_r_fixture() {
     // per-locus table covers every locus
     let loci = std::fs::read_to_string(out.join("loci.tsv")).unwrap();
     assert_eq!(loci.lines().count(), 301);
-    assert!(s["timings_seconds"]["total"].as_f64().unwrap() > 0.0);
+    assert_eq!(s["settings"]["seed"], 1);
+    assert_eq!(s["settings"]["mode"], "ReferenceR");
+    assert!(
+        s.get("timings_seconds").is_none(),
+        "timings are not part of summary.json"
+    );
 }
 
 #[test]
@@ -119,7 +134,7 @@ fn categorical_strict_r_writes_pairwise_tables() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("cat/");
     cmd("categorical", &out)
-        .args(["--phen-type", "categorical", "--strict-r"])
+        .args(["--phen-type", "categorical", "--mode", "reference-r"])
         .assert()
         .success();
     let n = std::fs::read_dir(&out)
@@ -196,4 +211,197 @@ fn missing_input_file_is_an_error() {
 
 fn predicates_contains(s: &'static str) -> impl predicates::Predicate<[u8]> {
     predicates::str::contains(s).from_utf8()
+}
+
+#[test]
+fn native_is_the_default_and_independent_of_threads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a/");
+    let b = tmp.path().join("b/");
+    cmd("small_binary", &a)
+        .args(["--threads", "1", "--write-null"])
+        .assert()
+        .success();
+    cmd("small_binary", &b)
+        .args(["--threads", "7", "--write-null"])
+        .assert()
+        .success();
+    for f in [
+        "loci.tsv",
+        "significant.tsv",
+        "null_scores.tsv",
+        "phen_rec.tsv",
+        "tree.nwk",
+    ] {
+        assert_eq!(
+            std::fs::read(a.join(f)).unwrap(),
+            std::fs::read(b.join(f)).unwrap(),
+            "{f} differs between thread counts"
+        );
+    }
+    let s = json(&a.join("summary.json"));
+    assert_eq!(s["settings"]["mode"], "Native");
+}
+
+#[test]
+fn seed_is_reported_when_not_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = datasets().join("small_binary");
+    let run = |out: &Path, seed: Option<u64>| {
+        let mut c = Command::cargo_bin("treewas").unwrap();
+        c.arg("run")
+            .arg("--snps")
+            .arg(d.join("snps.tsv"))
+            .arg("--phen")
+            .arg(d.join("phen.tsv"))
+            .arg("--tree")
+            .arg(d.join("tree.nwk"))
+            .arg("--out")
+            .arg(out)
+            .arg("-q")
+            .arg("--write-null");
+        if let Some(s) = seed {
+            c.args(["--seed", &s.to_string()]);
+        }
+        c.assert().success();
+    };
+    let a = tmp.path().join("a/");
+    run(&a, None);
+    let seed = json(&a.join("summary.json"))["settings"]["seed"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        !json(&a.join("summary.json"))["settings"]["seed_given"]
+            .as_bool()
+            .unwrap()
+    );
+    let b = tmp.path().join("b/");
+    run(&b, Some(seed));
+    assert_eq!(
+        std::fs::read(a.join("null_scores.tsv")).unwrap(),
+        std::fs::read(b.join("null_scores.tsv")).unwrap()
+    );
+}
+
+#[test]
+fn categorical_with_only_the_terminal_test_still_writes_everything() {
+    // used to fail at the pairwise step after all computations (R fails as well)
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("cat/");
+    cmd("categorical", &out)
+        .args(["--phen-type", "categorical", "--test", "terminal"])
+        .assert()
+        .success();
+    assert!(out.join("summary.json").exists());
+    let s = json(&out.join("summary.json"));
+    assert!(s["pairwise"].is_array() || s["pairwise"].is_null());
+}
+
+#[test]
+fn pairwise_file_names_are_sanitised_and_pairs_keep_r_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = datasets().join("categorical");
+    // labels with path separators
+    let phen = std::fs::read_to_string(d.join("phen.tsv"))
+        .unwrap()
+        .replace("alpha", "a/../b")
+        .replace("beta", "be ta");
+    let phen_path = tmp.path().join("phen.tsv");
+    std::fs::write(&phen_path, phen).unwrap();
+    let out = tmp.path().join("o/");
+    Command::cargo_bin("treewas")
+        .unwrap()
+        .arg("run")
+        .arg("--snps")
+        .arg(d.join("snps.tsv"))
+        .arg("--phen")
+        .arg(&phen_path)
+        .arg("--tree")
+        .arg(d.join("tree.nwk"))
+        .arg("--out")
+        .arg(&out)
+        .args([
+            "--seed",
+            "1",
+            "-q",
+            "--phen-type",
+            "categorical",
+            "--mode",
+            "reference-r",
+        ])
+        .assert()
+        .success();
+    let s = json(&out.join("summary.json"));
+    let pairs = s["pairwise"].as_array().expect("pairwise array");
+    assert_eq!(pairs.len(), 6);
+    let idx: Vec<u64> = pairs.iter().map(|p| p["index"].as_u64().unwrap()).collect();
+    assert_eq!(idx, vec![1, 2, 3, 4, 5, 6]);
+    for p in pairs {
+        let f = p["file"].as_str().unwrap();
+        assert!(!f.contains('/'), "{f}");
+        assert!(out.join(f).exists(), "{f}");
+    }
+    assert!(
+        pairs
+            .iter()
+            .any(|p| p["name"].as_str().unwrap().contains("a/../b"))
+    );
+}
+
+#[test]
+fn huge_simulation_sizes_are_clean_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    cmd("small_binary", &tmp.path().join("x/"))
+        .args(["--n-snps-sim", "1000000000000"])
+        .assert()
+        .code(1)
+        .stderr(predicates_contains("error"));
+    let f = tmp.path().join("ns.txt");
+    std::fs::write(&f, "1e9\n").unwrap();
+    cmd("small_binary", &tmp.path().join("y/"))
+        .arg("--n-subs-poisson")
+        .arg("1e9")
+        .assert()
+        .code(1)
+        .stderr(predicates_contains("error"));
+}
+
+#[test]
+fn tree_with_bom_and_crlf_is_read_and_multiple_trees_warn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = datasets().join("small_binary");
+    let nwk = std::fs::read_to_string(d.join("tree.nwk")).unwrap();
+    let t = tmp.path().join("tree.nwk");
+    std::fs::write(&t, format!("\u{feff}{}\r\n{}\r\n", nwk.trim(), nwk.trim())).unwrap();
+    let out = tmp.path().join("o/");
+    Command::cargo_bin("treewas")
+        .unwrap()
+        .arg("run")
+        .arg("--snps")
+        .arg(d.join("snps.tsv"))
+        .arg("--phen")
+        .arg(d.join("phen.tsv"))
+        .arg("--tree")
+        .arg(&t)
+        .arg("--out")
+        .arg(&out)
+        .args(["--seed", "1"])
+        .assert()
+        .success()
+        .stderr(predicates_contains("more than one tree"));
+}
+
+#[test]
+fn single_number_n_subs_is_a_one_class_distribution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("ns.txt");
+    std::fs::write(&f, "3\n").unwrap();
+    let out = tmp.path().join("o/");
+    cmd("small_binary", &out)
+        .arg("--n-subs")
+        .arg(&f)
+        .assert()
+        .success();
+    let s = json(&out.join("summary.json"));
+    assert_eq!(s["data"]["n_subs"]["counts"], serde_json::json!([3]));
 }

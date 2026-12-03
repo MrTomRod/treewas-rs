@@ -75,6 +75,10 @@ fn read_all(path: &Path) -> Result<String> {
         file.read_to_string(&mut s)
             .map_err(|e| Error::io(path, e))?;
     }
+    // a UTF-8 byte order mark (written by some editors/Excel) is not part of the data
+    if s.starts_with('\u{feff}') {
+        s.remove(0);
+    }
     Ok(s)
 }
 
@@ -463,7 +467,17 @@ pub fn read_tree(path: impl AsRef<Path>) -> Result<Tree> {
             "NEXUS files are not supported; provide a plain Newick file".into(),
         ));
     }
-    newick::parse(&text)
+    let tree = newick::parse(&text)?;
+    // R's read.tree would return several trees; we use the first
+    if let Some(i) = text.find(';')
+        && text[i + 1..].contains('(')
+    {
+        log::warn!(
+            "{} contains more than one tree; only the first is used",
+            path.display()
+        );
+    }
+    Ok(tree)
 }
 
 #[cfg(test)]

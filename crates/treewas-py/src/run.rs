@@ -5,7 +5,7 @@ use pyo3::types::{PyDict, PyList};
 use treewas::asr::{AsrMethod, AsrType};
 use treewas::data::{Phenotype, SnpMatrix};
 use treewas::pipeline::{
-    By, Correction, PhenKind, PhenType, TreeWasOptions, TreeWasResult, treewas,
+    By, Correction, Mode, PhenKind, PhenTransform, PhenType, TreeWasOptions, TreeWasResult, treewas,
 };
 use treewas::rstats::SumMode;
 use treewas::scores::Test;
@@ -87,13 +87,33 @@ fn parse_sum(s: &str) -> PyResult<SumMode> {
     }
 }
 
-/// `n_subs`: a number (Poisson mean) or a `(names, counts)` pair.
+pub fn parse_mode(s: &str) -> PyResult<Mode> {
+    match s.to_ascii_lowercase().replace('_', "-").as_str() {
+        "native" => Ok(Mode::Native),
+        "reference-r" | "reference" => Ok(Mode::ReferenceR),
+        "upstream-r" | "upstream" => Ok(Mode::UpstreamR),
+        o => bad(format!(
+            "unknown mode {o:?} (use 'native', 'reference-r' or 'upstream-r')"
+        )),
+    }
+}
+
+fn parse_transform(s: &str) -> PyResult<PhenTransform> {
+    match s.to_ascii_lowercase().as_str() {
+        "none" => Ok(PhenTransform::None),
+        "rank" => Ok(PhenTransform::Rank),
+        o => bad(format!(
+            "unknown phen_transform {o:?} (use 'none' or 'rank')"
+        )),
+    }
+}
+
+/// `n_subs`: a `(names, counts)` pair.  As in R's `treeWAS()`, a single
+/// number is a distribution with one class (every locus gets one
+/// substitution); the Poisson interpretation is the separate `poisson_mean`.
 pub fn parse_n_subs(obj: &Bound<'_, PyAny>) -> PyResult<NSubs> {
-    if let Ok(mean) = obj.extract::<f64>() {
-        if !(mean > 0.0 && mean.is_finite()) {
-            return bad("n_subs: a Poisson mean must be positive");
-        }
-        return Ok(NSubs::Poisson(mean));
+    if let Ok(x) = obj.extract::<f64>() {
+        return NSubs::from_named(vec![1], vec![x]).map_err(err);
     }
     let (names, counts): (Vec<usize>, Vec<f64>) = obj.extract().map_err(|_| {
         crate::convert::TreeWasError::new_err(
@@ -336,6 +356,15 @@ fn result_dict<'py>(py: Python<'py>, r: TreeWasResult) -> PyResult<Bound<'py, Py
         )?;
     }
 
+    out.set_item("seed", r.seed)?;
+    out.set_item(
+        "mode",
+        match r.mode {
+            Mode::Native => "native",
+            Mode::ReferenceR => "reference-r",
+            Mode::UpstreamR => "upstream-r",
+        },
+    )?;
     let tm = &r.timings;
     let t = PyDict::new(py);
     for (k, v) in [
@@ -411,13 +440,13 @@ pub fn phenotype(names: Vec<String>, values: &Bound<'_, PyAny>) -> PyResult<Phen
 #[pyo3(signature = (
     snps, sample_names, locus_names, phen_names, phen_values, tree, *,
     phen_type=None, tests=vec!["terminal".to_string(), "simultaneous".to_string(), "subsequent".to_string()],
-    n_snps_sim=None, n_subs=None, correct_prop=false,
-    snps_reconstruction="parsimony".to_string(), snps_sim_reconstruction=None,
+    n_snps_sim=None, n_subs=None, n_subs_poisson=None, correct_prop=false,
+    snps_reconstruction="parsimony".to_string(), snps_sim_reconstruction="parsimony".to_string(),
     phen_reconstruction="parsimony".to_string(), na_rm=true, p_value=0.01,
     p_value_correct="bonf".to_string(), p_value_by="count".to_string(), seed=None,
-    strict_r=false,
-    keep_numeric_phen=false, pairwise=true, keep_simulated=false,
-    keep_reconstruction=false, keep_pairwise_null=false, sum_mode="fast".to_string(),
+    mode="native".to_string(), logical_input=false, phen_transform="none".to_string(),
+    pairwise=true, keep_simulated=false,
+    keep_reconstruction=false, keep_pairwise_null=false, sum_mode=None,
     threads=None
 ))]
 pub fn run_treewas<'py>(
@@ -432,52 +461,57 @@ pub fn run_treewas<'py>(
     tests: Vec<String>,
     n_snps_sim: Option<usize>,
     n_subs: Option<&Bound<'py, PyAny>>,
+    n_subs_poisson: Option<f64>,
     correct_prop: bool,
     snps_reconstruction: String,
-    snps_sim_reconstruction: Option<String>,
+    snps_sim_reconstruction: String,
     phen_reconstruction: String,
     na_rm: bool,
     p_value: f64,
     p_value_correct: String,
     p_value_by: String,
-    seed: Option<i64>,
-    strict_r: bool,
-    keep_numeric_phen: bool,
+    seed: Option<u64>,
+    mode: String,
+    logical_input: bool,
+    phen_transform: String,
     pairwise: bool,
     keep_simulated: bool,
     keep_reconstruction: bool,
     keep_pairwise_null: bool,
-    sum_mode: String,
+    sum_mode: Option<String>,
     threads: Option<usize>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let seed = seed
-        .map(|s| i32::try_from(s).or_else(|_| bad("seed must fit in a 32-bit signed integer")))
-        .transpose()?;
     let snps_rec = parse_recon(&snps_reconstruction, "snps_reconstruction")?;
+    if n_subs.is_some() && n_subs_poisson.is_some() {
+        return bad("give either n_subs or n_subs_poisson, not both");
+    }
+    let n_subs = match (n_subs, n_subs_poisson) {
+        (Some(o), _) => Some(parse_n_subs(o)?),
+        (None, Some(mu)) => Some(NSubs::Poisson(mu)),
+        _ => None,
+    };
     let opts = TreeWasOptions {
         phen_type: parse_phen_type(phen_type)?,
-        n_subs: n_subs.map(parse_n_subs).transpose()?,
+        mode: parse_mode(&mode)?,
+        phen_transform: parse_transform(&phen_transform)?,
+        n_subs,
         n_snps_sim,
         tests: parse_tests(tests)?,
         correct_prop,
         snps_reconstruction: snps_rec,
-        snps_sim_reconstruction: match snps_sim_reconstruction {
-            Some(s) => parse_recon(&s, "snps_sim_reconstruction")?,
-            None => snps_rec,
-        },
+        snps_sim_reconstruction: parse_recon(&snps_sim_reconstruction, "snps_sim_reconstruction")?,
         phen_reconstruction: parse_recon(&phen_reconstruction, "phen_reconstruction")?,
         na_rm,
         p_value,
         p_value_correct: parse_correction(&p_value_correct)?,
         p_value_by: parse_by(&p_value_by)?,
         seed,
-        strict_r,
-        keep_numeric_phen_values: keep_numeric_phen,
+        logical_input,
         pairwise,
         keep_simulated,
         keep_reconstruction,
         keep_pairwise_null,
-        sum_mode: parse_sum(&sum_mode)?,
+        sum_mode: sum_mode.as_deref().map(parse_sum).transpose()?,
         threads,
         ..Default::default()
     };

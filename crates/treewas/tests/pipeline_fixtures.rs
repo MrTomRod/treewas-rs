@@ -4,8 +4,9 @@
 //! recorded in each fixture's `meta.json`, and every stage the fixtures store
 //! is compared.
 //!
-//! Each case states the parity that is expected (see the table in the
-//! module-level doc of `Parity`).  Run with `--nocapture` to see the report.
+//! `Mode::ReferenceR` is compared with `fixtures/pipeline_reference` (falling
+//! back to the upstream file where the two are identical), `Mode::UpstreamR`
+//! with `fixtures/pipeline`.  Run with `--nocapture` to see the report.
 
 mod common;
 
@@ -25,14 +26,15 @@ fn dataset_dir(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// What is expected of a case.
+/// What upstream R's fixture allows for [`Mode::UpstreamR`].
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Parity {
-    /// Everything compared matches in default mode (and in strict mode).
+enum Up {
+    /// Everything compared matches upstream R.
     Exact,
-    /// Only `strict_r` mode matches (default mode deliberately deviates).
-    StrictOnly,
-    /// Stages that depend on R's invalid / random behaviour are not compared.
+    /// Upstream R fails on this input (`error.json`): so must `UpstreamR`.
+    Error,
+    /// Null-dependent stages are not compared (upstream R's simulation is
+    /// invalid there); only the real-locus scores are.
     Partial,
 }
 
@@ -40,89 +42,135 @@ struct Case {
     /// fixture path relative to `fixtures/pipeline`
     fixture: &'static str,
     dataset: &'static str,
-    parity: Parity,
+    up: Up,
 }
 
+/// `ReferenceR` must match the reference-R fixtures exactly for every case.
 const CASES: &[Case] = &[
     Case {
         fixture: "small_binary",
         dataset: "small_binary",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "small_binary/variants/phen_ml",
         dataset: "small_binary",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "small_binary/variants/snps_ml",
         dataset: "small_binary",
-        parity: Parity::Exact,
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "small_binary/variants/nsubs_single",
+        dataset: "small_binary",
+        up: Up::Exact,
     },
     Case {
         fixture: "small_na",
         dataset: "small_na",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "unrooted_multi",
         dataset: "unrooted_multi",
-        parity: Parity::StrictOnly,
+        up: Up::Exact,
     },
     Case {
         fixture: "unrooted_multi/variants/n_subs_user",
         dataset: "unrooted_multi",
-        parity: Parity::StrictOnly,
+        up: Up::Exact,
     },
     Case {
         fixture: "continuous",
         dataset: "continuous",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "continuous/variants/phen_ml",
         dataset: "continuous",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "continuous/variants/phen_parsimony",
         dataset: "continuous",
-        parity: Parity::Exact,
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "continuous/variants/ranked_input",
+        dataset: "continuous",
+        up: Up::Exact,
     },
     Case {
         fixture: "categorical",
         dataset: "categorical",
-        parity: Parity::StrictOnly,
+        up: Up::Exact,
     },
     Case {
         fixture: "categorical/variants/phen_ml",
         dataset: "categorical",
-        parity: Parity::StrictOnly,
+        up: Up::Exact,
     },
     Case {
         fixture: "categorical/variants/named_loci",
         dataset: "categorical",
-        parity: Parity::StrictOnly,
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "categorical/variants/terminal_only",
+        dataset: "categorical",
+        up: Up::Exact,
     },
     Case {
         fixture: "discrete_numeric",
         dataset: "discrete_numeric",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "many_subs",
         dataset: "many_subs",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
     Case {
         fixture: "many_subs/variants/forced_nsubs",
         dataset: "many_subs",
-        parity: Parity::Partial,
+        up: Up::Partial,
+    },
+    Case {
+        fixture: "midpoint_order",
+        dataset: "midpoint_order",
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "same_na",
+        dataset: "same_na",
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "monomorphic_cat",
+        dataset: "monomorphic_cat",
+        up: Up::Error,
+    },
+    Case {
+        fixture: "multifurcating",
+        dataset: "multifurcating",
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "tiny4",
+        dataset: "tiny4",
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "tiny3",
+        dataset: "tiny3",
+        up: Up::Error,
     },
     Case {
         fixture: "example",
         dataset: "example",
-        parity: Parity::Exact,
+        up: Up::Exact,
     },
 ];
 
@@ -133,9 +181,17 @@ struct Loaded {
     opts: TreeWasOptions,
 }
 
-fn load(case: &Case, strict: bool) -> Loaded {
+fn load(case: &Case, mode: Mode) -> Loaded {
+    // the options recorded by the R run of this mode (reference first; upstream R has no meta.json
+    // where it fails)
+    let fxs = Fx::new(case, true);
     let fx = fixtures_root().join(case.fixture);
-    let meta = read_json(&fx, "meta.json").unwrap();
+    let meta = if mode == Mode::UpstreamR {
+        read_json(&fx, "meta.json").or_else(|| fxs.json("meta.json"))
+    } else {
+        fxs.json("meta.json")
+    }
+    .unwrap();
     let d = dataset_dir(case.dataset);
     let snps_file = if case.fixture.ends_with("raw_columns") {
         d.join("snps_raw.tsv.gz")
@@ -153,12 +209,21 @@ fn load(case: &Case, strict: bool) -> Loaded {
     let tree = read_tree(d.join("tree.nwk")).unwrap();
     let args = &meta["args_given"];
     let mut opts = TreeWasOptions {
-        seed: args["seed"].as_i64().map(|s| s as i32),
-        strict_r: strict,
-        sum_mode: treewas::rstats::SumMode::Fast,
+        seed: args["seed"].as_u64(),
+        mode,
         keep_pairwise_null: true,
         ..Default::default()
     };
+    if let Some(t) = args["test"].as_str() {
+        opts.tests = vec![match t {
+            "terminal" => treewas::scores::Test::Terminal,
+            "simultaneous" => treewas::scores::Test::Simultaneous,
+            _ => treewas::scores::Test::Subsequent,
+        }];
+    }
+    if case.fixture.ends_with("ranked_input") {
+        opts.phen_transform = PhenTransform::Rank;
+    }
     opts.phen_type = match args["phen.type"].as_str() {
         Some("categorical") => Some(PhenType::Categorical),
         Some("discrete") => Some(PhenType::Discrete),
@@ -180,11 +245,26 @@ fn load(case: &Case, strict: bool) -> Loaded {
         opts.snps_sim_reconstruction = t;
     }
     if !args["n.subs"].is_null() {
-        opts.n_subs = Some(NSubs::from_counts(nums(&args["n.subs"])));
-    } else if case.dataset == "unrooted_multi" {
+        // the names of the R vector (gaps in the numbers of substitutions) are in n_subs.json
+        let counts = nums(&args["n.subs"]);
+        let names = fxs
+            .json("n_subs.json")
+            .map(|j| {
+                strs(&j["n_subs_names"])
+                    .iter()
+                    .map(|x| x.parse().unwrap())
+                    .collect::<Vec<usize>>()
+            })
+            .filter(|n| n.len() == counts.len());
+        opts.n_subs = Some(match names {
+            Some(n) => NSubs::from_named(n, counts).unwrap(),
+            None => NSubs::from_counts(counts),
+        });
+    } else if matches!(case.dataset, "unrooted_multi" | "multifurcating") && mode == Mode::UpstreamR
+    {
         // R's Fitch score on a multifurcating tree uses an unseeded random
         // multi2di; replay the n.subs R drew
-        let ns = read_json(&fx, "n_subs.json").unwrap();
+        let ns = read_json(&fx, "n_subs.json").unwrap(); // upstream fixture
         opts.n_subs = Some(NSubs::from_counts(nums(&ns["n_subs_passed_to_snp_sim"])));
     }
     // R's default n.snps.sim is 10 x the input number of loci
@@ -253,7 +333,7 @@ impl Fx {
                 fixtures_root()
                     .parent()
                     .unwrap()
-                    .join("pipeline_fixed")
+                    .join("pipeline_reference")
                     .join(case.fixture),
             );
         }
@@ -272,9 +352,9 @@ impl Fx {
     }
 }
 
-fn compare(case: &Case, res: &TreeWasResult, fx: &Fx, rep: &mut Report) {
-    let meta = read_json(&fixtures_root().join(case.fixture), "meta.json").unwrap();
-    let partial = case.parity == Parity::Partial;
+fn compare(case: &Case, up: bool, res: &TreeWasResult, fx: &Fx, rep: &mut Report) {
+    let meta = fx.json("meta.json").unwrap();
+    let partial = up && case.up == Up::Partial;
     // ---- removals
     let want_ind: Vec<String> = meta["individuals_removed"]
         .as_array()
@@ -364,7 +444,7 @@ fn compare(case: &Case, res: &TreeWasResult, fx: &Fx, rep: &mut Report) {
             .into_iter()
             .map(|v| v as u32)
             .collect();
-        if !ns["fitch_uses_random_multi2di"].as_bool().unwrap_or(false) {
+        if !(up && ns["fitch_uses_random_multi2di"].as_bool().unwrap_or(false)) {
             rep.eq("fitch counts", f.clone(), want);
         }
     }
@@ -568,43 +648,48 @@ fn compare(case: &Case, res: &TreeWasResult, fx: &Fx, rep: &mut Report) {
     }
 }
 
-fn run_case(case: &Case, strict: bool) -> Report {
-    let l = load(case, strict);
-    let res = treewas(l.snps, l.phen, l.tree, &l.opts)
-        .unwrap_or_else(|e| panic!("{}: {e}", case.fixture));
+fn run_case(case: &Case, mode: Mode) -> Option<Report> {
+    let up = mode == Mode::UpstreamR;
+    let l = load(case, mode);
+    let res = treewas(l.snps, l.phen, l.tree, &l.opts);
+    if up && case.up == Up::Error {
+        assert!(
+            res.is_err(),
+            "{}: upstream R fails, so must UpstreamR",
+            case.fixture
+        );
+        return None;
+    }
+    let res = res.unwrap_or_else(|e| panic!("{} ({mode:?}): {e}", case.fixture));
     let mut rep = Report::default();
-    compare(case, &res, &Fx::new(case, !strict), &mut rep);
-    rep
+    compare(case, up, &res, &Fx::new(case, !up), &mut rep);
+    Some(rep)
 }
 
 fn run_cases(filter: impl Fn(&Case) -> bool) {
     let mut failed = Vec::new();
     for case in CASES.iter().filter(|c| filter(c)) {
-        for strict in [false, true] {
+        for mode in [Mode::ReferenceR, Mode::UpstreamR] {
             let t = std::time::Instant::now();
-            let rep = run_case(case, strict);
+            let Some(rep) = run_case(case, mode) else {
+                eprintln!(
+                    "{:45} {:12?} (R fails: error reproduced)",
+                    case.fixture, mode
+                );
+                continue;
+            };
             eprintln!(
-                "{:45} strict={:5} {:6.1}s  {} mismatch(es)",
+                "{:45} {:12?} {:6.1}s  {} mismatch(es)",
                 case.fixture,
-                strict,
+                mode,
                 t.elapsed().as_secs_f64(),
                 rep.0.len()
             );
-            for m in rep
-                .0
-                .iter()
-                .filter(|m| !m.contains("G0P") && !m.contains("G1P"))
-                .take(25)
-            {
+            for m in rep.0.iter().take(25) {
                 eprintln!("      {m}");
             }
-            let expect_ok = match case.parity {
-                Parity::Exact => true,
-                Parity::StrictOnly => strict,
-                Parity::Partial => true,
-            };
-            if expect_ok && !rep.0.is_empty() {
-                failed.push(format!("{} (strict={strict})", case.fixture));
+            if !rep.0.is_empty() {
+                failed.push(format!("{} ({mode:?})", case.fixture));
             }
         }
     }
@@ -621,42 +706,43 @@ fn pipeline_example() {
     run_cases(|c| c.dataset == "example");
 }
 
-/// With the R80 sum mode (emulating R's 80-bit `colSums`) every score of every
-/// non-partial case must be bit-identical to R's: strict mode against upstream
-/// R, default mode (where it differs from upstream only in the fixed ways)
-/// against fixed R; the reconstruction
-/// based scores of the continuous phenotype are excluded (see below).
+/// With R's 80-bit sum mode (the default of the R modes) every score of every
+/// case must be bit-identical to R's (reference R for `ReferenceR`, upstream
+/// R for `UpstreamR`); the reconstruction based scores of a continuous
+/// phenotype are excluded (see below).
 #[test]
 fn pipeline_scores_bit_identical_in_r80_mode() {
     let mut total = 0usize;
     let mut diff = Vec::new();
-    for (case, strict) in CASES
-        .iter()
-        .filter(|c| c.parity != Parity::Partial)
-        .flat_map(|c| [(c, true), (c, false)])
-        .filter(|(c, strict)| *strict || c.parity == Parity::Exact)
-    {
-        let mut l = load(case, strict);
-        l.opts.sum_mode = treewas::rstats::SumMode::R80;
-        let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
-        // default mode is compared with the fixed-R fixtures, strict mode with upstream R's
-        let sc = Fx::new(case, !strict).json("scores.json").unwrap();
-        for t in &res.tests {
-            let n = t.test.name();
-            // `fast_anc` is an equivalent but not bit-identical algorithm
-            // (~1e-15 relative), which carries over to scores that use the
-            // reconstruction of a continuous phenotype
-            if case.dataset == "continuous" && t.test != treewas::scores::Test::Terminal {
+    for case in CASES {
+        for mode in [Mode::ReferenceR, Mode::UpstreamR] {
+            let up = mode == Mode::UpstreamR;
+            if up && case.up != Up::Exact {
                 continue;
             }
-            for (what, got, want) in [
-                ("corr_dat", &t.corr_dat, nums(&sc[n]["corr_dat"])),
-                ("corr_sim", &t.corr_sim, nums(&sc[n]["corr_sim"])),
-            ] {
-                for (k, (&g, &w)) in got.iter().zip(&want).enumerate() {
-                    total += 1;
-                    if !(g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()) || g == w) {
-                        diff.push(format!("{} {n} {what} #{k}: {g:e} vs {w:e}", case.fixture));
+            let l = load(case, mode);
+            let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
+            let sc = Fx::new(case, !up).json("scores.json").unwrap();
+            for t in &res.tests {
+                let n = t.test.name();
+                // `fast_anc` is an equivalent but not bit-identical algorithm
+                // (~1e-15 relative), which carries over to scores that use the
+                // reconstruction of a continuous phenotype
+                if case.dataset == "continuous" && t.test != treewas::scores::Test::Terminal {
+                    continue;
+                }
+                for (what, got, want) in [
+                    ("corr_dat", &t.corr_dat, nums(&sc[n]["corr_dat"])),
+                    ("corr_sim", &t.corr_sim, nums(&sc[n]["corr_sim"])),
+                ] {
+                    for (k, (&g, &w)) in got.iter().zip(&want).enumerate() {
+                        total += 1;
+                        if !(g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()) || g == w) {
+                            diff.push(format!(
+                                "{} {mode:?} {n} {what} #{k}: {g:e} vs {w:e}",
+                                case.fixture
+                            ));
+                        }
                     }
                 }
             }
@@ -676,122 +762,62 @@ fn pipeline_scores_bit_identical_in_r80_mode() {
 /// the streaming engine builds chunk by chunk) equal R's stored matrices.
 #[test]
 fn pipeline_kept_matrices_match_fixtures() {
-    for (case, strict) in CASES
-        .iter()
-        .filter(|c| c.dataset != "example" && c.parity != Parity::Partial)
-        .flat_map(|c| [(c, true), (c, false)])
-        .filter(|(c, strict)| *strict || c.parity == Parity::Exact)
-    {
-        let mut l = load(case, strict);
-        l.opts.keep_simulated = true;
-        l.opts.keep_reconstruction = true;
-        let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
-        let fx = Fx::new(case, !strict);
-        let want_sim = read_tsv_matrix(&fx.path("sim/snps_sim.tsv.gz")).unwrap();
-        let want_sim = want_sim
-            .select_rows_by_label(res.tree.tip_label.as_slice())
-            .unwrap();
-        let got_sim = res.snps_sim.as_ref().unwrap();
-        assert_eq!(
-            got_sim.as_slice(),
-            want_sim.as_slice(),
-            "{}: simulated tips",
-            case.fixture
-        );
-        let check = |what: &str, got: &treewas::asr::RecMatrix, path: &str| {
-            let Some(want) = read_tsv_geno(&fx.path(path)) else {
-                return;
-            };
-            let w: Vec<f64> = match want {
-                Geno::Bin(m) => m
-                    .as_slice()
-                    .iter()
-                    .map(|&v| if v == 2 { f64::NAN } else { v as f64 })
-                    .collect(),
-                Geno::Frac { data, .. } => data,
-            };
-            assert_eq!(got.data.len(), w.len(), "{} {what}", case.fixture);
-            for (k, (&g, &x)) in got.data.iter().zip(&w).enumerate() {
-                assert!(
-                    (g.is_nan() && x.is_nan()) || (g - x).abs() <= 1e-15,
-                    "{} {what} #{k}: {g} vs {x}",
-                    case.fixture
-                );
+    for case in CASES.iter().filter(|c| c.dataset != "example") {
+        for mode in [Mode::ReferenceR, Mode::UpstreamR] {
+            let up = mode == Mode::UpstreamR;
+            if up && case.up != Up::Exact {
+                continue;
             }
-        };
-        check(
-            "snps_rec",
-            res.snps_rec.as_ref().unwrap(),
-            "snps_rec.tsv.gz",
-        );
-        check(
-            "snps_sim_rec",
-            res.snps_sim_rec.as_ref().unwrap(),
-            "sim/snps_sim_rec.tsv.gz",
-        );
-    }
-}
-
-/// Impact of the fixed ambiguity rule: default (fixed R) vs strict (upstream
-/// R) on every dataset (both are validated against their fixtures above).
-/// Prints a table with `--nocapture`.
-#[test]
-fn pipeline_impact_of_fixed_ambiguity_rule() {
-    eprintln!(
-        "{:44} {:12} {:>14} {:>9} {:>16} {:>9} {:>17} {:>9} {:>9}",
-        "case",
-        "test",
-        "real changed",
-        "max|d|",
-        "sim changed",
-        "max|d|",
-        "threshold up->fix",
-        "sig same",
-        "max dp"
-    );
-    for case in CASES.iter().filter(|c| c.parity != Parity::Partial) {
-        let run = |strict: bool| {
-            let l = load(case, strict);
-            treewas(l.snps, l.phen, l.tree, &l.opts).unwrap()
-        };
-        let (fx, up) = (run(false), run(true));
-        for (a, b) in fx.tests.iter().zip(&up.tests).skip(1) {
-            let d = |x: &[f64], y: &[f64]| {
-                let mut n = 0;
-                let mut m = 0.0f64;
-                for (&u, &v) in x.iter().zip(y) {
-                    let dd = (u - v).abs();
-                    if dd > 1e-12 {
-                        n += 1;
-                        m = m.max(dd);
-                    }
+            let mut l = load(case, mode);
+            l.opts.keep_simulated = true;
+            l.opts.keep_reconstruction = true;
+            let has_rec = l.opts.tests.iter().any(|t| t.uses_reconstruction());
+            let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
+            let fx = Fx::new(case, !up);
+            let want_sim = read_tsv_matrix(&fx.path("sim/snps_sim.tsv.gz")).unwrap();
+            let want_sim = want_sim
+                .select_rows_by_label(res.tree.tip_label.as_slice())
+                .unwrap();
+            let got_sim = res.snps_sim.as_ref().unwrap();
+            assert_eq!(
+                got_sim.as_slice(),
+                want_sim.as_slice(),
+                "{} {mode:?}: simulated tips",
+                case.fixture
+            );
+            if !has_rec {
+                continue;
+            }
+            let check = |what: &str, got: &treewas::asr::RecMatrix, path: &str| {
+                let Some(want) = read_tsv_geno(&fx.path(path)) else {
+                    return;
+                };
+                let w: Vec<f64> = match want {
+                    Geno::Bin(m) => m
+                        .as_slice()
+                        .iter()
+                        .map(|&v| if v == 2 { f64::NAN } else { v as f64 })
+                        .collect(),
+                    Geno::Frac { data, .. } => data,
+                };
+                assert_eq!(got.data.len(), w.len(), "{} {what}", case.fixture);
+                for (k, (&g, &x)) in got.data.iter().zip(&w).enumerate() {
+                    assert!(
+                        (g.is_nan() && x.is_nan()) || (g - x).abs() <= 1e-15,
+                        "{} {mode:?} {what} #{k}: {g} vs {x}",
+                        case.fixture
+                    );
                 }
-                (n, m)
             };
-            let (nr, mr) = d(&a.corr_dat, &b.corr_dat);
-            let (ns, ms) = d(&a.corr_sim, &b.corr_sim);
-            let (_, mp) = d(&a.p_vals, &b.p_vals);
-            let sa: Vec<_> = a.sig.as_ref().map(|s| s.names.clone()).unwrap_or_default();
-            let sb: Vec<_> = b.sig.as_ref().map(|s| s.names.clone()).unwrap_or_default();
-            let (mut sa2, mut sb2) = (sa.clone(), sb.clone());
-            sa2.sort();
-            sb2.sort();
-            eprintln!(
-                "{:44} {:12} {:>6}/{:<7} {:>9.4} {:>8}/{:<8} {:>9.4} {:>8.4}->{:<8.4} {:>9} {:>9.4}  (n_sig {} -> {})",
-                case.fixture,
-                a.test.name(),
-                nr,
-                a.corr_dat.len(),
-                mr,
-                ns,
-                a.corr_sim.len(),
-                ms,
-                b.threshold,
-                a.threshold,
-                sa2 == sb2,
-                mp,
-                sb.len(),
-                sa.len()
+            check(
+                "snps_rec",
+                res.snps_rec.as_ref().unwrap(),
+                "snps_rec.tsv.gz",
+            );
+            check(
+                "snps_sim_rec",
+                res.snps_sim_rec.as_ref().unwrap(),
+                "sim/snps_sim_rec.tsv.gz",
             );
         }
     }
