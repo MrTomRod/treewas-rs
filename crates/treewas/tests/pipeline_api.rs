@@ -152,7 +152,7 @@ fn combined_table_lists_significant_loci() {
     assert!(tab.locus.windows(2).all(|w| w[0] < w[1]));
     // every combined locus is significant in at least one test
     for i in 0..tab.names.len() {
-        assert!((0..3).any(|t| !tab.score[t][i].is_nan()));
+        assert!(tab.score.iter().take(3).any(|s| !s[i].is_nan()));
     }
 }
 

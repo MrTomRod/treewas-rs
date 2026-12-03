@@ -459,11 +459,11 @@ fn write_significant(res: &TreeWasResult, path: &Path) -> Result<(), String> {
     w.write_record(&head).map_err(werr(path))?;
     for (i, name) in tab.names.iter().enumerate() {
         let mut row = vec![name.clone(), tab.locus[i].to_string()];
-        for t in 0..res.tests.len() {
-            row.push(fnum(tab.score[t][i]));
+        for s in tab.score.iter().take(res.tests.len()) {
+            row.push(fnum(s[i]));
         }
-        for t in 0..res.tests.len() {
-            row.push(fnum(tab.p_value[t][i]));
+        for p in tab.p_value.iter().take(res.tests.len()) {
+            row.push(fnum(p[i]));
         }
         if let Some(qv) = &tab.q_value {
             for col in qv {
