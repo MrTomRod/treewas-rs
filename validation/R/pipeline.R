@@ -396,7 +396,6 @@ meta_json <- function(ctx, cmp, dumped) {
     tree_stages_replication_matches_treeWAS = dumped$tree_stages_match,
     identical_plain_vs_instrumented = cmp$identical, compare_detail = cmp$detail,
     rng_before_treeWAS_call = sprintf("set.seed(%d) executed by the fixture generator immediately before treeWAS()", FX_PRE_SEED),
-    seconds_plain = ctx$secs_plain, seconds_instrumented = ctx$secs_instr,
     n_unique_snps_patterns = max(dumped$snps_index),
     x_edge_processing_order_equals_snp_sim = identical(compute_x(reorder.phylo(dat$tree, "pruningwise")), ctx$cap$x),
     snp_sim_branch_max_n_mts_gt_l_edge = ctx$cap$branch_max_n_mts_gt_l_edge,
