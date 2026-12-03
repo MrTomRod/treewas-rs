@@ -29,7 +29,12 @@ selected <- function(n) length(want) == 0 || n %in% want
 # name -> generator, default args, variants (list of list(name=, args=))
 SPEC <- list(
   example = list(gen = gen_example, args = list(),
-                 variants = list()),
+                 variants = list(list(name = "raw_columns", inp = function(inp0) {
+                   # bundled matrix as is (20003 columns incl. complementary duplicates), no get.binary.snps
+                   f <- file.path(DS, "example", "snps_raw.tsv.gz")
+                   s <- read.delim(f, check.names = FALSE, stringsAsFactors = FALSE, na.strings = "NA", colClasses = c(id = "character"))
+                   m <- as.matrix(s[, -1, drop = FALSE]); rownames(m) <- s$id
+                   list(snps = m, phen = inp0$phen, tree = inp0$tree) }, args = list()))),
   small_binary = list(gen = gen_small_binary, args = list(),
                       variants = list(list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
                                       list(name = "snps_ml", args = list(snps.reconstruction = "ML", snps.sim.reconstruction = "ML")))),
@@ -57,8 +62,30 @@ for (nm_ in names(SPEC)) {
   res0 <- run_and_dump(nm_, "default", inp, sp$args, file.path(FIX, nm_))
   for (v in sp$variants) {
     va <- if (is.function(v$args)) v$args(res0) else v$args
-    run_and_dump(nm_, v$name, inp, va, file.path(FIX, nm_, "variants", v$name))
+    vi <- if (is.null(v$inp)) inp else v$inp(inp)
+    run_and_dump(nm_, v$name, vi, va, file.path(FIX, nm_, "variants", v$name))
   }
+}
+
+# The canonical vignette call on the in-memory package objects (tree object has pruningwise order and NODE_ labels,
+# which differ from ape::read.tree(tree.nwk) numbering) vs the file-based run used for the fixtures.
+if (selected("example")) {
+  e <- new.env(); data("snps", "phen", "tree", package = "treeWAS", envir = e)
+  canon <- run_treewas_once(list(snps = get.binary.snps(e$snps), phen = e$phen, tree = e$tree), list())
+  fileb <- run_treewas_once(read_dataset_inputs(file.path(DS, "example")), list())
+  cmpf <- function(a, b) identical(unname(a), unname(b))
+  tests <- c("terminal", "simultaneous", "subsequent")
+  info <- list(description = "treeWAS(get.binary.snps(snps), phen, tree, seed=1) on the in-memory package objects (as in the vignette) vs the file-based run used by the fixtures (ape::read.tree(tree.nwk): different node numbering/edge order). Both preceded by set.seed(2024).",
+               corr_dat_identical = sapply(tests, function(t) cmpf(canon$res[[t]]$corr.dat, fileb$res[[t]]$corr.dat)),
+               corr_sim_identical = sapply(tests, function(t) cmpf(canon$res[[t]]$corr.sim, fileb$res[[t]]$corr.sim)),
+               n_subs_identical = cmpf(canon$res$dat$n.subs, fileb$res$dat$n.subs),
+               n_sig = lapply(setNames(tests, tests), function(t) list(object_run = if (is.data.frame(canon$res[[t]]$sig.snps)) nrow(canon$res[[t]]$sig.snps) else 0L,
+                                                          file_run = if (is.data.frame(fileb$res[[t]]$sig.snps)) nrow(fileb$res[[t]]$sig.snps) else 0L)),
+               combined_sig_identical = cmpf(canon$res$treeWAS.combined$treeWAS.combined, fileb$res$treeWAS.combined$treeWAS.combined),
+               object_run_edge_order_equals_file_run = identical(canon$res$dat$tree$edge, fileb$res$dat$tree$edge),
+               object_run_combined = arr(as.character(canon$res$treeWAS.combined$treeWAS.combined)),
+               file_run_combined = arr(as.character(fileb$res$treeWAS.combined$treeWAS.combined)))
+  write_json(info, file.path(FIX, "example", "canonical_object_run.json"))
 }
 
 if (selected("components")) make_components(file.path(FIX, "_components"))

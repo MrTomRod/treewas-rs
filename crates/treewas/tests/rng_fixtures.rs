@@ -58,8 +58,12 @@ fn streams_match_r() {
                 "sample_int" => {
                     let n = op["n"].as_f64().unwrap() as usize;
                     let kk = op["k"].as_f64().unwrap() as usize;
-                    let got: Vec<usize> =
-                        rng.sample_int(n, kk).unwrap().iter().map(|x| x + 1).collect();
+                    let got: Vec<usize> = rng
+                        .sample_int(n, kk)
+                        .unwrap()
+                        .iter()
+                        .map(|x| x + 1)
+                        .collect();
                     assert_eq!(got, ints(&op["int"]), "{ctx}");
                 }
                 "sample_int_replace" => {
@@ -100,8 +104,10 @@ fn streams_match_r() {
                 }
                 "rpois_alt" => {
                     let mus = dbls_plain(&op["mus"]);
-                    let got: Vec<usize> =
-                        mus.iter().map(|&m| rng.rpois(m).unwrap() as usize).collect();
+                    let got: Vec<usize> = mus
+                        .iter()
+                        .map(|&m| rng.rpois(m).unwrap() as usize)
+                        .collect();
                     assert_eq!(got, ints(&op["int"]), "{ctx}");
                 }
                 other => panic!("unknown op {other}"),

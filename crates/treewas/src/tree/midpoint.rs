@@ -285,10 +285,10 @@ fn split_keys(t: &Tree) -> Vec<Vec<u64>> {
             let c: usize = s.iter().map(|w| w.count_ones() as usize).sum();
             let complement = |s: &[u64]| -> Vec<u64> {
                 let mut r: Vec<u64> = s.iter().map(|w| !w).collect();
-                if n % 64 != 0 {
-                    if let Some(l) = r.last_mut() {
-                        *l &= (1u64 << (n % 64)) - 1;
-                    }
+                if !n.is_multiple_of(64)
+                    && let Some(l) = r.last_mut()
+                {
+                    *l &= (1u64 << (n % 64)) - 1;
                 }
                 r
             };

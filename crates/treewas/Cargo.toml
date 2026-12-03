@@ -14,12 +14,6 @@ rayon.workspace = true
 csv.workspace = true
 flate2.workspace = true
 rand_mt.workspace = true
-serde = { workspace = true, optional = true }
-
-[features]
-default = []
-serde = ["dep:serde"]
 
 [dev-dependencies]
-serde.workspace = true
 serde_json.workspace = true

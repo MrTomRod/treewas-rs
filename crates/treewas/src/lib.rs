@@ -5,6 +5,8 @@
 //! [`data`] (containers), [`io`] (file readers); the remaining modules are
 //! owned by other workers.
 
+#![warn(missing_docs)]
+
 pub mod asr;
 pub mod data;
 pub mod error;
@@ -19,3 +21,6 @@ pub mod simulate;
 pub mod tree;
 
 pub use error::{Error, Result};
+
+/// Crate version (`CARGO_PKG_VERSION`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

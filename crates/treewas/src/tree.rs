@@ -137,16 +137,12 @@ impl Tree {
             ));
         }
         if self.tip_label.len() != n {
-            return Err(Error::InvalidTree(
-                "tip_label has the wrong length".into(),
-            ));
+            return Err(Error::InvalidTree("tip_label has the wrong length".into()));
         }
-        if let Some(nl) = &self.node_label {
-            if nl.len() != self.n_node {
-                return Err(Error::InvalidTree(
-                    "node_label has the wrong length".into(),
-                ));
-            }
+        if let Some(nl) = &self.node_label
+            && nl.len() != self.n_node
+        {
+            return Err(Error::InvalidTree("node_label has the wrong length".into()));
         }
         let mut has_parent = vec![false; total];
         for &[p, c] in &self.edge {
@@ -420,7 +416,9 @@ impl Tree {
     /// valid target.
     pub fn reorder(&mut self, order: Order) -> Result<()> {
         if order == Order::Unspecified {
-            return Err(Error::InvalidArgument("cannot reorder to Unspecified".into()));
+            return Err(Error::InvalidArgument(
+                "cannot reorder to Unspecified".into(),
+            ));
         }
         if self.n_tips < 2 || self.order == order || self.n_node == 1 {
             return Ok(());
@@ -864,10 +862,7 @@ pub(crate) fn neworder_pruningwise(edge: &[[u32; 2]], ntip: usize, nnode: usize)
             }
         }
     }
-    for i in 0..nedge {
-        if !ready[i] {
-            continue;
-        }
+    for (i, _) in ready.iter().enumerate().filter(|(_, r)| **r) {
         neworder[next_i] = i;
         next_i += 1;
     }
@@ -967,7 +962,10 @@ mod tests {
         seen_child[m.n_tips] = true;
         for &e in &order {
             let [p, c] = m.edge[e as usize];
-            assert!(seen_child[p as usize], "edge emitted before its parent edge");
+            assert!(
+                seen_child[p as usize],
+                "edge emitted before its parent edge"
+            );
             seen_child[c as usize] = true;
         }
         assert_eq!(order.len(), m.n_edges());
@@ -989,10 +987,7 @@ mod tests {
     fn default_labels() {
         let mut tr = t("((a:1,b:2):3,(c:4,d:5):6);");
         tr.ensure_node_labels();
-        assert_eq!(
-            tr.node_label.unwrap(),
-            vec!["NODE_5", "NODE_6", "NODE_7"]
-        );
+        assert_eq!(tr.node_label.unwrap(), vec!["NODE_5", "NODE_6", "NODE_7"]);
     }
 
     #[test]

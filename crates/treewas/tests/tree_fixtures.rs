@@ -78,12 +78,15 @@ fn compare(what: &str, t: &Tree, r: &Value) -> Option<String> {
     }
     let re = r["root_edge"].as_f64();
     if re != t.root_edge {
-        return Some(format!("{what}: root_edge mismatch {:?} vs {:?}", t.root_edge, re));
+        return Some(format!(
+            "{what}: root_edge mismatch {:?} vs {:?}",
+            t.root_edge, re
+        ));
     }
-    if let Some(o) = order_of(&r["order"]) {
-        if o != t.order {
-            return Some(format!("{what}: order {:?} vs {:?}", t.order, o));
-        }
+    if let Some(o) = order_of(&r["order"])
+        && o != t.order
+    {
+        return Some(format!("{what}: order {:?} vs {:?}", t.order, o));
     }
     if r["n_node"].as_u64().unwrap() as usize != t.n_node {
         return Some(format!("{what}: n_node mismatch"));
@@ -112,7 +115,11 @@ fn trees_match_ape() {
             failures.push(m);
             continue;
         }
-        assert_eq!(read.is_rooted(), c["is_rooted"].as_bool().unwrap(), "{name}");
+        assert_eq!(
+            read.is_rooted(),
+            c["is_rooted"].as_bool().unwrap(),
+            "{name}"
+        );
         let mut prun = read.clone();
         prun.reorder(Order::Pruningwise).unwrap();
         if let Some(m) = compare(&format!("{name}/prun"), &prun, &c["prun"]) {

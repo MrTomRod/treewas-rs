@@ -35,6 +35,10 @@
 //! * `libm` functions (`exp`, `log`, `pow`) are those of the platform; R
 //!   uses the same, so bit-identity holds when both link the same glibc.
 
+// Numeric constants are copied verbatim from R's C sources (kept at full
+// precision on purpose, including ones that resemble std constants).
+#![allow(clippy::excessive_precision, clippy::approx_constant)]
+
 use crate::error::{Error, Result};
 use rand_mt::Mt;
 
@@ -82,8 +86,8 @@ impl RRng {
         // `recover` untempers its input into the raw state and sets the
         // position to N, so the next draw refills the state like R.
         // The state cannot be all zero here (LCG output), so this never fails.
-        self.mt = Mt::recover(state.iter().map(|&w| temper(w)))
-            .unwrap_or_else(|_| Mt::new_unseeded());
+        self.mt =
+            Mt::recover(state.iter().map(|&w| temper(w))).unwrap_or_else(|_| Mt::new_unseeded());
     }
 
     /// `unif_rand()`: uniform on the open interval (0, 1), including R's
@@ -369,22 +373,20 @@ impl RRng {
 /// `0 < p < 1`, non-log.
 fn qnorm_lower(p: f64) -> f64 {
     let q = p - 0.5;
-    let val;
     if q.abs() <= 0.425 {
         let r = 0.180625 - q * q;
-        val = q
-            * (((((((r * 2509.0809287301226727 + 33430.575583588128105) * r
-                + 67265.770927008700853)
-                * r
-                + 45921.953931549871457)
-                * r
-                + 13731.693765509461125)
-                * r
-                + 1971.5909503065514427)
-                * r
-                + 133.14166789178437745)
-                * r
-                + 3.387132872796366608)
+        q * (((((((r * 2509.0809287301226727 + 33430.575583588128105) * r
+            + 67265.770927008700853)
+            * r
+            + 45921.953931549871457)
+            * r
+            + 13731.693765509461125)
+            * r
+            + 1971.5909503065514427)
+            * r
+            + 133.14166789178437745)
+            * r
+            + 3.387132872796366608)
             / (((((((r * 5226.495278852854561 + 28729.085735721942674) * r
                 + 39307.89580009271061)
                 * r
@@ -396,9 +398,13 @@ fn qnorm_lower(p: f64) -> f64 {
                 * r
                 + 42.313330701600911252)
                 * r
-                + 1.0);
+                + 1.0)
     } else {
-        let lp = if q > 0.0 { (0.5 - p + 0.5).ln() } else { p.ln() };
+        let lp = if q > 0.0 {
+            (0.5 - p + 0.5).ln()
+        } else {
+            p.ln()
+        };
         let mut r = (-lp).sqrt();
         let mut v;
         if r <= 5.0 {
@@ -458,9 +464,8 @@ fn qnorm_lower(p: f64) -> f64 {
         if q < 0.0 {
             v = -v;
         }
-        val = v;
+        v
     }
-    val
 }
 
 /// Port of R's `revsort`: sort `a` into descending order by heapsort,

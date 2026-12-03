@@ -49,12 +49,10 @@ impl Cursor<'_> {
         while self.i < self.s.len() {
             match self.s[self.i] {
                 b' ' | b'\t' | b'\n' | b'\r' => self.i += 1,
-                b'[' => {
-                    match self.s[self.i..].iter().position(|&c| c == b']') {
-                        Some(k) => self.i += k + 1,
-                        None => return err("unterminated comment '['"),
-                    }
-                }
+                b'[' => match self.s[self.i..].iter().position(|&c| c == b']') {
+                    Some(k) => self.i += k + 1,
+                    None => return err("unterminated comment '['"),
+                },
                 _ => break,
             }
         }
@@ -207,13 +205,11 @@ pub fn parse(text: &str) -> Result<Tree> {
                 }
                 Some(b')') => {
                     c.i += 1;
-                    let f = stack.pop().ok_or_else(|| {
-                        Error::Newick("unbalanced parentheses".into())
-                    })?;
+                    let f = stack
+                        .pop()
+                        .ok_or_else(|| Error::Newick("unbalanced parentheses".into()))?;
                     if f.children < 2 {
-                        return err(
-                            "singleton (one-child) internal nodes are not supported",
-                        );
+                        return err("singleton (one-child) internal nodes are not supported");
                     }
                     let lab = c.label()?;
                     let l = c.length()?;
@@ -362,10 +358,7 @@ mod tests {
     fn basic_numbering() {
         let t = parse("((a:1,b:2)x:3,(c:4,d:5)y:6)root;").unwrap();
         assert_eq!(t.tip_label, vec!["a", "b", "c", "d"]);
-        assert_eq!(
-            t.node_label.as_ref().unwrap(),
-            &vec!["root", "x", "y"]
-        );
+        assert_eq!(t.node_label.as_ref().unwrap(), &vec!["root", "x", "y"]);
         assert_eq!(t.root_edge, None);
     }
 

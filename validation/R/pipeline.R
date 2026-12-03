@@ -193,6 +193,37 @@ dump_sim_internals <- function(cap, big) {
        redraw_iterations = iters)
 }
 
+tree_stage_json <- function(tr) list(edge = tr$edge, edge_length = nm(tr$edge.length), tip_label = nm(tr$tip.label),
+                                      node_label = nm(tr$node.label), Nnode = tr$Nnode, order_attr = attr(tr, "order"),
+                                      is_rooted = is.rooted(tr), is_binary = is.binary(tr))
+
+# Replicates the tree handling of treeWAS() step by step (reorder -> midpoint -> node labels -> drop.tip x2 -> negative -> 0)
+tree_stages <- function(inp, dat) {
+  t0 <- inp$tree
+  t1 <- reorder.phylo(t0, order = "pruningwise")
+  was_rooted <- is.rooted(t1)
+  t2 <- if (!was_rooted) phangorn::midpoint(t1) else t1
+  if (is.null(t2$node.label)) t2$node.label <- paste("NODE", c((length(t2$tip.label) + 1):max(t2$edge)), sep = "_")
+  ph_na <- names(which(is.na(inp$phen)))
+  t3 <- t2
+  if (length(ph_na)) t3 <- drop.tip(t3, tip = ph_na)
+  allna <- setdiff(rownames(inp$snps)[rowSums(is.na(inp$snps)) == ncol(inp$snps)], ph_na)
+  t3b <- t3
+  if (length(allna)) t3b <- drop.tip(t3b, tip = allna)
+  t4 <- t3b
+  neg <- which(t4$edge.length < 0)
+  if (length(neg)) t4$edge.length[neg] <- 0
+  fin <- dat$tree
+  match <- identical(unname(t4$edge), unname(fin$edge)) && identical(t4$edge.length, fin$edge.length) &&
+    identical(t4$tip.label, fin$tip.label) && identical(t4$node.label, fin$node.label)
+  list(description = "Stage-by-stage replication of treeWAS tree handling. input = ape::read.tree(tree.nwk); after_reorder = reorder.phylo(pruningwise); after_midpoint only if the tree was unrooted; node labels NODE_<id> assigned if absent; after_drop_phen_na = drop.tip(phen-NA individuals); after_drop_allna = drop.tip(all-NA genotype rows); final = negatives set to 0 (== treeWAS dat$tree).",
+       input = tree_stage_json(t0), after_reorder = tree_stage_json(t1), midpoint_applied = !was_rooted,
+       after_midpoint = if (!was_rooted) tree_stage_json(t2) else NULL, node_labels_assigned_after_midpoint = nm(t2$node.label),
+       dropped_phen_na = nm(ph_na), after_drop_phen_na = if (length(ph_na)) tree_stage_json(t3) else NULL,
+       dropped_all_na_genotype = nm(allna), after_drop_allna = if (length(allna)) tree_stage_json(t3b) else NULL,
+       negative_edge_indices_set_to_zero = nm(neg), final = tree_stage_json(t4), final_equals_treeWAS_dat_tree = match)
+}
+
 dump_pipeline <- function(outdir, ctx) {
   dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
   res <- ctx$res; dat <- res$dat; cap <- ctx$cap; inp <- ctx$inp; args <- ctx$args
@@ -214,6 +245,8 @@ dump_pipeline <- function(outdir, ctx) {
                                   node_label = nm(tr_ret$node.label)))
   write_json_auto(tree_json, file.path(outdir, "tree.json"))
   write_newick(tr, file.path(outdir, "tree.nwk"))
+  ts <- tree_stages(inp, dat)
+  write_json_auto(ts, file.path(outdir, "tree_stages.json"))
   # ---- cleaned inputs
   write_tsv_matrix(dat$snps, file.path(outdir, "snps_clean.tsv.gz"))
   kept_in <- inp$phen[names(dat$phen)]
@@ -305,7 +338,7 @@ dump_pipeline <- function(outdir, ctx) {
       write_json_auto(out, file.path(outdir, "pairwise.json"))
     }
   }
-  invisible(list(snps_index = snps_index, combos = combos, big = big))
+  invisible(list(snps_index = snps_index, combos = combos, big = big, tree_stages_match = ts$final_equals_treeWAS_dat_tree))
 }
 
 meta_json <- function(ctx, cmp, dumped) {
@@ -350,6 +383,7 @@ meta_json <- function(ctx, cmp, dumped) {
     loci_removed_matches_recomputed_rule = setequal(rem_loc, expect_rem),
     warnings = arr(unique(ctx$warnings)),
     stdout_notices = arr(grep("@ [0-9]{4}-[0-9]{2}-[0-9]{2}", ctx$stdout, invert = TRUE, value = TRUE)),
+    tree_stages_replication_matches_treeWAS = dumped$tree_stages_match,
     identical_plain_vs_instrumented = cmp$identical, compare_detail = cmp$detail,
     rng_before_treeWAS_call = sprintf("set.seed(%d) executed by the fixture generator immediately before treeWAS()", FX_PRE_SEED),
     seconds_plain = ctx$secs_plain, seconds_instrumented = ctx$secs_instr,
