@@ -7,6 +7,10 @@ has a patch, so the default is validated against R and not only against itself.
 * `treeWAS/` -- against the `vendor/treeWAS` submodule (upstream commit `f44fe94`); also the commits of branch `reference-fixes` in the maintainer's local clone
   (`git format-patch master..reference-fixes`).  `vendor/treeWAS` itself stays at the pinned upstream commit.
 * `phangorn/` -- against the phangorn 2.12.1 CRAN source (the `vendor/phangorn` submodule); `Containerfile.reference` applies the series to a copy of it.
+* The same fixes are published as branches of the maintainer's forks, pending upstream:
+  https://github.com/MrTomRod/treeWAS/tree/reference-fixes (10 commits on upstream `f44fe94`) and
+  https://github.com/MrTomRod/phangorn/tree/reference-fixes (4 commits on upstream tag `v2.12.1`).
+  The patch files in this directory remain the canonical copy used to build the reference image.
 * The image `treewas-reference` (`validation/Containerfile.reference`) applies both series; `/opt/reference-patches.txt` lists
   names and sha256.  Regenerate fixtures: see `validation/README.md`.
 

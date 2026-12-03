@@ -1,0 +1,6 @@
+bin/
+data/
+out/
+logs/
+results.json
+scripts/__pycache__/
