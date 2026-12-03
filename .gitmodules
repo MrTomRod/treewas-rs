@@ -1,0 +1,16 @@
+[submodule "vendor/treeWAS"]
+	path = vendor/treeWAS
+	url = https://github.com/caitiecollins/treeWAS
+[submodule "vendor/phangorn"]
+	path = vendor/phangorn
+	url = https://github.com/cran/phangorn
+[submodule "vendor/ape"]
+	path = vendor/ape
+	url = https://github.com/emmanuelparadis/ape
+[submodule "vendor/phytools"]
+	path = vendor/phytools
+	url = https://github.com/liamrevell/phytools
+[submodule "vendor/R"]
+	path = vendor/R
+	url = https://github.com/wch/r-source
+	shallow = true
