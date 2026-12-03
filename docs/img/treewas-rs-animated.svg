@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="treewasRs" width="64" height="64" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#293673"/>
+  <path d="M8 39.5 H12 M12 39.5 V29 H18 M12 39.5 V50 H28 M18 29 V20 H24 M18 29 V38 H28 M24 20 V14 H28 M24 20 V26 H28" fill="none" stroke="#FAFAFA" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <animate attributeName="d" values="M8 39.5 H12 M12 39.5 V29 H18 M12 39.5 V50 H28 M18 29 V20 H24 M18 29 V38 H28 M24 20 V14 H28 M24 20 V26 H28;M8 39.5 H14.5 M14.5 39.5 V29 H19 M14.5 39.5 V50 H24.5 M19 29 V20 H22 M19 29 V38 H24.5 M22 20 V14 H24.5 M22 20 V26 H24.5;M8 39.5 H12 M12 39.5 V29 H18 M12 39.5 V50 H28 M18 29 V20 H24 M18 29 V38 H28 M24 20 V14 H28 M24 20 V26 H28" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="1.8s" begin="treewasRsHover.begin"/>
+  </path>
+  <path d="M56 24.5 H52 M52 24.5 V35 H46 M52 24.5 V14 H36 M46 35 V44 H40 M46 35 V26 H36 M40 44 V50 H36 M40 44 V38 H36" fill="none" stroke="#B5C6FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <animate attributeName="d" values="M56 24.5 H52 M52 24.5 V35 H46 M52 24.5 V14 H36 M46 35 V44 H40 M46 35 V26 H36 M40 44 V50 H36 M40 44 V38 H36;M56 24.5 H49.5 M49.5 24.5 V35 H45 M49.5 24.5 V14 H39.5 M45 35 V44 H42 M45 35 V26 H39.5 M42 44 V50 H39.5 M42 44 V38 H39.5;M56 24.5 H52 M52 24.5 V35 H46 M52 24.5 V14 H36 M46 35 V44 H40 M46 35 V26 H36 M40 44 V50 H36 M40 44 V38 H36" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" dur="1.8s" begin="treewasRsHover.begin"/>
+  </path>
+  <circle cx="32" cy="14" r="2.6" fill="#7DFC94">
+    <animate attributeName="r" values="2.6;1.4;3.6;2.6" keyTimes="0;0.5;0.8;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="1.8s" begin="treewasRsHover.begin"/>
+  </circle>
+  <circle cx="32" cy="26" r="2.6" fill="#7DFC94">
+    <animate attributeName="r" values="2.6;1.4;3.6;2.6" keyTimes="0;0.5;0.8;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="1.8s" begin="treewasRsHover.begin"/>
+  </circle>
+  <circle cx="32" cy="38" r="2.6" fill="#7DFC94">
+    <animate attributeName="r" values="2.6;1.4;3.6;2.6" keyTimes="0;0.5;0.8;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="1.8s" begin="treewasRsHover.begin"/>
+  </circle>
+  <circle cx="32" cy="50" r="2.6" fill="#7DFC94">
+    <animate attributeName="r" values="2.6;1.4;3.6;2.6" keyTimes="0;0.5;0.8;1" calcMode="spline" keySplines="0.45 0 0.55 1;0.45 0 0.55 1;0.45 0 0.55 1" dur="1.8s" begin="treewasRsHover.begin"/>
+  </circle>
+  <rect width="0" height="0" fill="none">
+    <animate id="treewasRsHover" attributeName="x" values="0;0" dur="1.8s" begin="treewasRs.mouseenter" restart="whenNotActive"/>
+  </rect>
+</svg>
