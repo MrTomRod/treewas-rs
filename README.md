@@ -190,6 +190,7 @@ Common options (all in `treewas run --help`):
 | `--test` | tests to run (`terminal`, `simultaneous`, `subsequent`) | all three |
 | `--n-snps-sim N` | number of simulated loci | 10 x number of loci |
 | `--n-subs FILE` / `--n-subs-poisson MEAN` | distribution of substitutions per simulated locus | Fitch parsimony of the real loci |
+| `--poly-threshold FRACTION` | minimum minor-allele frequency of simulated null loci, in `[0, 0.5)` (`0` = any polymorphic locus) | `0.01` |
 | `--p-value`, `--p-value-correct`, `--p-value-by` | level (q-value level for `bh`/`by`), `bonf`/`bh`/`by`/`fdr`/`none`, `count`/`density` | `0.01`, `bonf`, `count` |
 | `--snps-reconstruction`, `--snps-sim-reconstruction`, `--phen-reconstruction` | `parsimony` (ACCTRAN) or `ml` | `parsimony` |
 | `--correct-prop` | marginal-corrected terminal and subsequent scores | off |
@@ -477,6 +478,8 @@ total, but it **changes R's results** (see below), so it is a timing reference, 
 
 (`-`: not run or did not finish.) `--mode reference-r` (bit-reproducible with R's 80-bit sums) is 1.3-1.8x slower than `native`
 at 16 threads (e.g. 27.7 s vs 15.6 s at 2000 x 200k).
+
+Null planning uses an interval tip-sum check (plan stage on 59,353 tips x 50,000 simulated loci: 243 s -> 0.32 s, identical results).
 
 **Findings.**
 
