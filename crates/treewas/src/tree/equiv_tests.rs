@@ -125,7 +125,7 @@ fn gen_tree(r: &mut Rng, n: usize, sh: Shape) -> Tree {
         let mut ks = Vec::new();
         for &c in &children[v] {
             let mut c2 = c;
-            if r.chance(sh.single) && !(sh.unrooted && false) {
+            if r.chance(sh.single) {
                 let s = next_id;
                 next_id += 1;
                 kids_of.insert(s, vec![c]);
@@ -172,8 +172,8 @@ fn gen_tree(r: &mut Rng, n: usize, sh: Shape) -> Tree {
     if sh.scramble {
         r.shuffle(&mut tip_perm);
     }
-    for t in 0..n {
-        map.insert(t, tip_perm[t]);
+    for (t, &p) in tip_perm.iter().enumerate() {
+        map.insert(t, p);
     }
     // edges in preorder of the (re-ordered) traversal = cladewise-like
     let mut rows: Vec<[u32; 2]> = Vec::new();
@@ -246,8 +246,8 @@ fn gen_tree(r: &mut Rng, n: usize, sh: Shape) -> Tree {
 
 fn assert_nice(t: &Tree) {
     let deg = t.out_degree();
-    for v in t.n_tips..t.n_nodes() {
-        assert!(deg[v] > 0, "childless internal node {v}: {t:?}");
+    for (v, &d) in deg.iter().enumerate().skip(t.n_tips) {
+        assert!(d > 0, "childless internal node {v}: {t:?}");
     }
 }
 
@@ -314,7 +314,10 @@ fn pruningwise_matches_literal() {
         free_fb += super::PRUNINGWISE_FALLBACKS.load(Relaxed) - f0;
         let b = literal(&t);
         if b.is_none() {
-            eprintln!("LITPANIC scramble={} n_tips={} edge={:?}", sh.scramble, t.n_tips, t.edge);
+            eprintln!(
+                "LITPANIC scramble={} n_tips={} edge={:?}",
+                sh.scramble, t.n_tips, t.edge
+            );
             lit_panics_free += 1;
         }
         assert_eq!(a, b, "case {i}");
@@ -332,10 +335,16 @@ fn pruningwise_matches_literal() {
         assert_eq!(a, b, "singleton case {i}");
     }
     let fb = super::PRUNINGWISE_FALLBACKS.load(Relaxed) - before;
-    eprintln!("pruningwise fallbacks: {fb} of {}; literal panics: {lit_panics_free} (singleton-free), {lit_panics} (singletons)", 2 * cases);
+    eprintln!(
+        "pruningwise fallbacks: {fb} of {}; literal panics: {lit_panics_free} (singleton-free), {lit_panics} (singletons)",
+        2 * cases
+    );
     eprintln!("fallbacks on singleton-free trees: {free_fb} of {cases}");
     // the fast path must be the one actually exercised
-    assert!(free_fb * 50 < cases, "too many literal fallbacks: {free_fb}");
+    assert!(
+        free_fb * 50 < cases,
+        "too many literal fallbacks: {free_fb}"
+    );
 }
 
 #[test]

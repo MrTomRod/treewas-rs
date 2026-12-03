@@ -853,7 +853,8 @@ fn retain_rows(e1: &mut Vec<usize>, e2: &mut Vec<usize>, el: &mut Vec<f64>, remo
 }
 
 #[cfg(test)]
-static PRUNINGWISE_FALLBACKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PRUNINGWISE_FALLBACKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// `neworder_pruningwise` (ape `reorder_phylo.c`) in `O(N log N)`.
 /// Expects `edge` in cladewise order.  Returns 0-based row indices.
@@ -948,7 +949,11 @@ pub(crate) fn neworder_pruningwise(edge: &[[u32; 2]], ntip: usize, nnode: usize)
         if lead == ready_set.len() {
             run += carried; // a single run spans the whole sweep
         }
-        carry = if run == deg[lp] { None } else { Some((lp, run)) };
+        carry = if run == deg[lp] {
+            None
+        } else {
+            Some((lp, run))
+        };
         // nodes completing in this sweep, in order of their last child row
         cands.sort_unstable_by_key(|&v| kids[start[v + 1] - 1]);
         let this_sweep = std::mem::take(&mut cands);

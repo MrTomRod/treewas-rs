@@ -297,7 +297,11 @@ fn tip_positions(t: &Tree) -> Vec<u32> {
         for &c in ch[v as usize].iter().filter(|&&c| on_path[c as usize]) {
             stack.push(c);
         }
-        for &c in ch[v as usize].iter().rev().filter(|&&c| !on_path[c as usize]) {
+        for &c in ch[v as usize]
+            .iter()
+            .rev()
+            .filter(|&&c| !on_path[c as usize])
+        {
             stack.push(c);
         }
     }

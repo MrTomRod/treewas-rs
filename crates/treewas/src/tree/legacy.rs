@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 
-use super::midpoint::{first_max, root_node};
-use super::{NO_PARENT, Order, Tree, reorder_rcpp};
 #[allow(unused_imports)]
 use super::midpoint::*;
+use super::midpoint::{first_max, root_node};
+use super::{NO_PARENT, Order, Tree, reorder_rcpp};
 use crate::error::{Error, Result};
 
 pub fn collapse_singles_legacy(this: &mut Tree) -> Result<()> {
@@ -109,7 +109,6 @@ pub fn collapse_singles_legacy(this: &mut Tree) -> Result<()> {
     this.n_node = n_node;
     Ok(())
 }
-
 
 pub fn drop_tips_legacy<S: AsRef<str>>(this: &Tree, labels: &[S]) -> Result<Tree> {
     let n = this.n_tips;
