@@ -266,7 +266,7 @@ def treewas(
         ``"fast"`` or ``"r80"`` (R's 80-bit sums, bit-exact but slower);
         default ``"fast"`` in native mode, ``"r80"`` in the R modes.
     threads
-        Number of threads (default: all cores).
+        Number of threads, at least 1 (default: all cores).
     poly_threshold
         Minimum minor-allele frequency of simulated null loci, in ``[0, 0.5)``
         (default ``0.01``, R's hardcoded ``polyThres``).  Simulated loci need

@@ -181,8 +181,8 @@ struct RunArgs {
     /// omitted, a seed is drawn and reported in `summary.json` and the log.
     #[arg(long)]
     seed: Option<u64>,
-    /// Number of threads (default: all cores).
-    #[arg(long)]
+    /// Number of threads, at least 1 (default: all cores).
+    #[arg(long, value_parser = parse_threads)]
     threads: Option<usize>,
     /// Implementation family: `native` (default), `reference-r` (bit-reproducible
     /// against treeWAS + phangorn with our patches) or `upstream-r` (also replays
@@ -271,6 +271,14 @@ fn parse_selector(s: &str) -> ColumnSelector {
         .unwrap_or_else(|_| ColumnSelector::Name(s.to_string()))
 }
 
+fn parse_threads(s: &str) -> Result<usize, String> {
+    match s.parse::<usize>() {
+        Ok(0) => Err("must be at least 1 (omit --threads to use all cores)".into()),
+        Ok(n) => Ok(n),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn read_n_subs(path: &Path) -> Result<NSubs, String> {
     // a single number is a one-class distribution, as in the R driver
     let text = std::fs::read_to_string(path)
@@ -357,7 +365,8 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
             SumArg::Fast => SumMode::Fast,
             SumArg::R80 => SumMode::R80,
         }),
-        threads: a.threads,
+        // the CLI sets up the one global pool in `run`; the pipeline uses it
+        threads: None,
         keep_pairwise_null: a.write_null,
         sim: SimOptions {
             poly_threshold: a.poly_threshold,
@@ -670,10 +679,13 @@ fn summary(
 
 fn run(a: RunArgs) -> Result<(), String> {
     let t0 = std::time::Instant::now();
-    if let Some(n) = a.threads.filter(|&n| n > 0) {
-        let _ = rayon::ThreadPoolBuilder::new()
+    // one pool for reading and the analysis (the pipeline is given
+    // `threads: None` and runs in this global pool)
+    if let Some(n) = a.threads {
+        rayon::ThreadPoolBuilder::new()
             .num_threads(n)
-            .build_global();
+            .build_global()
+            .map_err(|e| format!("cannot build thread pool: {e}"))?;
     }
     let opts = build_options(&a)?;
     let out =

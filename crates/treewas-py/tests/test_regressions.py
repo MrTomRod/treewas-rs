@@ -75,3 +75,13 @@ def test_tree_paths_with_parentheses_and_semicolons(tmp_path, small_binary):
     assert tree_text("((a:1,b:1):1,c:1);") == "((a:1,b:1):1,c:1);"
     with pytest.raises(FileNotFoundError):
         tree_text(str(tmp_path / "missing (1).nwk"))
+
+
+def test_zero_threads_is_an_error(small_binary):
+    # finding 9
+    snps, phen, tree = small_binary
+    with pytest.raises(treewas.TreeWasError):
+        treewas.treewas(
+            snps.snps, phen, tree, sample_names=snps.sample_names, locus_names=snps.locus_names,
+            seed=1, n_snps_sim=50, tests=["terminal"], threads=0,
+        )

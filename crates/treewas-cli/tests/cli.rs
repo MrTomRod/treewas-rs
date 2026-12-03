@@ -851,3 +851,20 @@ fn tree_nwk_has_a_single_semicolon() {
     let t = std::fs::read_to_string(out.join("tree.nwk")).unwrap();
     assert!(t.trim_end().ends_with(';') && !t.contains(";;"), "{t}");
 }
+
+/// Finding 9: `--threads 0` is a usage error (it used to mean "all cores"
+/// while `summary.json` said 0).
+#[test]
+fn zero_threads_is_a_usage_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    cmd("small_binary", &tmp.path().join("o/"))
+        .args(["--threads", "0"])
+        .assert()
+        .code(2);
+    let out = tmp.path().join("p/");
+    cmd("small_binary", &out)
+        .args(["--threads", "2"])
+        .assert()
+        .success();
+    assert_eq!(json(&out.join("summary.json"))["settings"]["threads"], 2);
+}

@@ -62,6 +62,6 @@ for R semantics.
 | Option | R argument | Meaning | Default |
 |---|---|---|---|
 | `--seed <SEED>` | `seed` | RNG seed (any `u64` in `native` mode; an `i32` in `reference-r` / `upstream-r`). If omitted, a seed is drawn and reported in `summary.json` and stderr. | random |
-| `--threads <N>` | — | Number of worker threads (used for both computation and parallel Parquet input decoding). | all cores |
+| `--threads <N>` | — | Number of worker threads, at least 1 (`0` is an error; used for both computation and parallel Parquet input decoding). | all cores |
 | `--mode <MODE>` | — | Implementation family: `native`, `reference-r`, or `upstream-r` (see [Modes](../modes.md)). | `native` |
 | `--sum-mode <MODE>` | — | Summation mode: `fast` (double-double) or `r80` (R's 80-bit `long double` emulation). | `fast` (`native`), `r80` (R modes) |

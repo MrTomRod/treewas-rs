@@ -80,3 +80,20 @@ fn numeric_phenotype_spellings_are_canonical() {
     assert_eq!(p.levels(), vec!["0", "1", "2"]);
     assert_eq!(p.raw(0), p.raw(1));
 }
+
+/// Finding 9: `threads = Some(0)` used to be silently "all cores".
+#[test]
+fn zero_threads_is_an_error() {
+    use treewas::data::Phenotype;
+    use treewas::pipeline::{TreeWasOptions, treewas as run};
+    let tree = newick::parse("((a:1,b:1):1,(c:1,d:1):1);").unwrap();
+    let names: Vec<String> = "abcd".chars().map(String::from).collect();
+    let snps = SnpMatrix::new(names.clone(), vec!["L".into()], vec![1, 1, 0, 0]).unwrap();
+    let phen = Phenotype::from_numeric(names, vec![1., 1., 0., 0.]).unwrap();
+    let o = TreeWasOptions {
+        threads: Some(0),
+        seed: Some(1),
+        ..Default::default()
+    };
+    assert!(run(snps, phen, tree, &o).is_err());
+}

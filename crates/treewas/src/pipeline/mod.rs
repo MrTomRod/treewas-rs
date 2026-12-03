@@ -236,7 +236,8 @@ pub struct TreeWasOptions {
     /// `Native`, [`SumMode::R80`] (R's 80-bit `colSums`, bit-exact but slower)
     /// in the R modes.
     pub sum_mode: Option<SumMode>,
-    /// Number of worker threads (`None` = rayon's default / global pool).
+    /// Number of worker threads, at least 1 (`None` = rayon's default / global
+    /// pool; `Some(0)` is an error).
     pub threads: Option<usize>,
     /// Further simulation options, including [`SimOptions::poly_threshold`]
     /// (default `0.01`; the edge order of `UpstreamR` overrides).
@@ -553,14 +554,17 @@ fn run_in_pool(
     injected: Option<NullSimulation>,
 ) -> Result<TreeWasResult> {
     match opts.threads {
-        Some(n) if n > 0 => {
+        Some(0) => Err(Error::InvalidArgument(
+            "threads must be at least 1 (use None for all cores)".into(),
+        )),
+        Some(n) => {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(n)
                 .build()
                 .map_err(|e| Error::InvalidArgument(format!("cannot build thread pool: {e}")))?;
             pool.install(|| treewas_impl(snps, phen, tree, opts, injected))
         }
-        _ => treewas_impl(snps, phen, tree, opts, injected),
+        None => treewas_impl(snps, phen, tree, opts, injected),
     }
 }
 
