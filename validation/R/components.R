@@ -281,6 +281,21 @@ make_quirks <- function(outdir) {
   q2 <- list(description = "treeWAS(small_binary + one all-0 column)", outcome = r2, warnings = nm(unique(w2)),
              terminal_score_of_const_column = if (is.character(r2) && r2 == "ok") unname(o$terminal$corr.dat["const0"]) else NULL,
              p_value_of_const_column = if (is.character(r2) && r2 == "ok") unname(o$terminal$p.vals["const0"]) else NULL)
+  # Q4: every column has exactly one NA -> sapply(...which(is.na(snps[,e]))) simplifies to a vector, not a list
+  snps4 <- d2$snps; set.seed(4)
+  for (j in seq_len(ncol(snps4))) snps4[sample(nrow(snps4), 2), j] <- NA   # exactly TWO NAs per locus
+  w4 <- character(); o4 <- NULL
+  r4 <- tryCatch(withCallingHandlers({ capture.output(o4 <- treeWAS::treeWAS(snps4, d2$phen, d2$tree, seed = 1, plot.tree = FALSE, plot.manhattan = FALSE,
+                                                 plot.null.dist = FALSE, plot.null.dist.pairs = FALSE)); "ok" },
+                 warning = function(w) { w4 <<- c(w4, conditionMessage(w)); invokeRestart("muffleWarning") }),
+                 error = function(e) paste("ERROR:", conditionMessage(e)))
+  q4 <- list(description = "small_binary with exactly TWO NAs in EVERY locus (equal NA counts k=2: NA.tab <- sapply(..., which(is.na(.))) becomes a matrix, then rep()/[[e]] indexing of NA.tab in the sim NA-masking step)",
+             outcome = r4, warnings = nm(unique(w4)),
+             n_cols_sim = if (!is.null(o4)) ncol(o4$dat$snps.sim) else NULL,
+             n_NA_in_snps_sim = if (!is.null(o4)) sum(is.na(o4$dat$snps.sim)) else NULL,
+             expected_NA_in_snps_sim_if_pattern_recycled = if (!is.null(o4)) 2 * ncol(o4$dat$snps.sim) else NULL,
+             n_sim_columns_whose_NA_rows_match_the_real_locus_pattern = if (!is.null(o4)) { ss <- o4$dat$snps.sim; rs <- o4$dat$snps; sum(sapply(seq_len(ncol(ss)), function(j) identical(which(is.na(ss[, j])), which(is.na(rs[, (j - 1) %% ncol(rs) + 1]))))) } else NULL,
+             n_NA_per_sim_column_table = if (!is.null(o4)) as.list(table(colSums(is.na(o4$dat$snps.sim)))) else NULL)
   # Q3: ape / phangorn deprecations seen when calling the functions treeWAS uses
   dep <- character()
   withCallingHandlers({
@@ -288,7 +303,7 @@ make_quirks <- function(outdir) {
     invisible(phangorn::pace(tree, ph, type = "ACCTRAN")); invisible(phangorn::ancestral.pml(phangorn::pml(tree, ph), type = "ml", return = "phyDat"))
     invisible(phangorn::midpoint(tree)); invisible(phangorn::fitch(tree, ph, site = "site"))
   }, warning = function(w) { dep <<- c(dep, conditionMessage(w)); invokeRestart("muffleWarning") })
-  write_json(list(description = "Behaviours of the installed stack that matter for porting", categorical_monomorphic = q1, binary_monomorphic = q2,
+  write_json(list(description = "Behaviours of the installed stack that matter for porting", categorical_monomorphic = q1, binary_monomorphic = q2, equal_na_counts_in_every_column = q4,
                   deprecation_warnings_from_phangorn_calls = nm(unique(dep))), file.path(outdir, "quirks.json"))
 }
 

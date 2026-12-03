@@ -40,7 +40,7 @@ json_str <- function(x) {
 }
 
 # arr(x): force a JSON array even for length-1 atomic vectors.
-arr <- function(x) structure(x, json_array = TRUE)
+arr <- function(x) { if (is.null(x)) x <- list(); structure(x, json_array = TRUE) }
 
 # Atomic -> vector of JSON element strings.
 atomic_elems <- function(x) {

@@ -34,7 +34,7 @@ SPEC <- list(
                    f <- file.path(DS, "example", "snps_raw.tsv.gz")
                    s <- read.delim(f, check.names = FALSE, stringsAsFactors = FALSE, na.strings = "NA", colClasses = c(id = "character"))
                    m <- as.matrix(s[, -1, drop = FALSE]); rownames(m) <- s$id
-                   list(snps = m, phen = inp0$phen, tree = inp0$tree) }, args = list()))),
+                   list(snps = m, phen = inp0$phen, tree = inp0$tree) }, args = list(), slim = TRUE))),
   small_binary = list(gen = gen_small_binary, args = list(),
                       variants = list(list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
                                       list(name = "snps_ml", args = list(snps.reconstruction = "ML", snps.sim.reconstruction = "ML")))),
@@ -46,7 +46,10 @@ SPEC <- list(
                     variants = list(list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
                                     list(name = "phen_parsimony", args = list(phen.reconstruction = "parsimony")))),
   categorical = list(gen = gen_categorical, args = list(phen.type = "categorical"),
-                     variants = list(list(name = "phen_ml", args = list(phen.type = "categorical", phen.reconstruction = "ML")))),
+                     variants = list(list(name = "phen_ml", args = list(phen.type = "categorical", phen.reconstruction = "ML")),
+                                 # non-numeric locus names: pairwise step silently finds no loci (as.numeric(names) -> NA)
+                                 list(name = "named_loci", args = list(phen.type = "categorical"),
+                                      inp = function(inp0) { m <- inp0$snps; colnames(m) <- sprintf("L%04d", seq_len(ncol(m))); list(snps = m, phen = inp0$phen, tree = inp0$tree) }))),
   discrete_numeric = list(gen = gen_discrete_numeric, args = list(phen.type = "discrete"), variants = list()),
   many_subs = list(gen = gen_many_subs, args = list(),
                    variants = list(list(name = "forced_nsubs",
@@ -63,7 +66,7 @@ for (nm_ in names(SPEC)) {
   for (v in sp$variants) {
     va <- if (is.function(v$args)) v$args(res0) else v$args
     vi <- if (is.null(v$inp)) inp else v$inp(inp)
-    run_and_dump(nm_, v$name, vi, va, file.path(FIX, nm_, "variants", v$name))
+    run_and_dump(nm_, v$name, vi, va, file.path(FIX, nm_, "variants", v$name), slim = isTRUE(v$slim))
   }
 }
 

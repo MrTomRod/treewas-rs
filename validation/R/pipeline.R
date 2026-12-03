@@ -295,7 +295,7 @@ dump_pipeline <- function(outdir, ctx) {
     write_tsv_matrix(dat$snps.sim, file.path(sim_dir, "snps_sim.tsv.gz"))
     write_tsv_matrix(dat$snps.sim.reconstruction, file.path(sim_dir, "snps_sim_rec.tsv.gz"))
   } else {
-    write_hex_matrix(raw, file.path(sim_dir, "snps_sim_raw.hex.gz"))
+    if (!isTRUE(ctx$slim)) write_hex_matrix(raw, file.path(sim_dir, "snps_sim_raw.hex.gz"))
     write_tsv_matrix(raw[, 1:2000, drop = FALSE], file.path(sim_dir, "snps_sim_raw_first2000.tsv.gz"))
     write_tsv_matrix(dat$snps.sim[, 1:2000, drop = FALSE], file.path(sim_dir, "snps_sim_first2000.tsv.gz"))
     dig <- list(raw_md5 = matrix_digest(raw, FX_TMP), masked_md5 = matrix_digest(dat$snps.sim, FX_TMP),
@@ -308,11 +308,21 @@ dump_pipeline <- function(outdir, ctx) {
   # ---- scores
   sc <- lapply(TESTS, function(t) list(corr_dat = nm(res[[t]]$corr.dat), corr_sim = nm(res[[t]]$corr.sim)))
   names(sc) <- TESTS
+  sc_file <- NULL  # set below; json round trip check afterwards
   write_json_auto(c(list(description = "Association scores. corr_dat[j] for locus j of snps_clean; corr_sim[j] for column j of snps_sim (masked). correct.prop = FALSE (default) unless stated.",
                          loci = nm(loci)), sc), file.path(outdir, "scores.json"))
-  dsc <- dump_scores_direct(res, dat, ctg)
-  write_json_auto(c(list(description = "Direct calls of terminal.test / subsequent.test with correct.prop = TRUE on the same inputs (no effect when categorical=TRUE)."), dsc),
-                  file.path(outdir, "scores_correct_prop.json"))
+  # JSON round trip (jsonlite) must reproduce the doubles bit-for-bit
+  sc_path <- file.path(outdir, if (file.exists(file.path(outdir, "scores.json.gz"))) "scores.json.gz" else "scores.json")
+  rj <- jsonlite::fromJSON(if (grepl("gz$", sc_path)) gzfile(sc_path) else sc_path, simplifyVector = TRUE)
+  rt <- vapply(TESTS, function(t) identical(as.numeric(rj[[t]]$corr_dat), as.numeric(res[[t]]$corr.dat)) &&
+                 identical(as.numeric(rj[[t]]$corr_sim), as.numeric(res[[t]]$corr.sim)), logical(1))
+  if (!all(rt)) warning("JSON round trip of scores NOT exact")
+  json_roundtrip_exact <- all(rt)
+  if (!isTRUE(ctx$slim)) {
+    dsc <- dump_scores_direct(res, dat, ctg)
+    write_json_auto(c(list(description = "Direct calls of terminal.test / subsequent.test with correct.prop = TRUE on the same inputs (no effect when categorical=TRUE)."), dsc),
+                    file.path(outdir, "scores_correct_prop.json"))
+  }
   # ---- significance
   sig <- lapply(TESTS, function(t) sig_entry(res[[t]])); names(sig) <- TESTS
   comb <- res$treeWAS.combined
@@ -338,7 +348,7 @@ dump_pipeline <- function(outdir, ctx) {
       write_json_auto(out, file.path(outdir, "pairwise.json"))
     }
   }
-  invisible(list(snps_index = snps_index, combos = combos, big = big, tree_stages_match = ts$final_equals_treeWAS_dat_tree))
+  invisible(list(snps_index = snps_index, combos = combos, big = big, tree_stages_match = ts$final_equals_treeWAS_dat_tree, json_roundtrip_exact = json_roundtrip_exact))
 }
 
 meta_json <- function(ctx, cmp, dumped) {
@@ -390,14 +400,18 @@ meta_json <- function(ctx, cmp, dumped) {
     n_unique_snps_patterns = max(dumped$snps_index),
     x_edge_processing_order_equals_snp_sim = identical(compute_x(reorder.phylo(dat$tree, "pruningwise")), ctx$cap$x),
     snp_sim_branch_max_n_mts_gt_l_edge = ctx$cap$branch_max_n_mts_gt_l_edge,
+    scores_json_roundtrip_exact_via_jsonlite = dumped$json_roundtrip_exact,
+    slim_variant = isTRUE(ctx$slim),
     snp_sim_n_redraw_iterations = length(ctx$cap$iters)
   )
 }
 
 # ---- orchestration ----------------------------------------------------------
 # Returns the treeWAS result (invisibly).  On R error writes error.json and returns NULL.
-run_and_dump <- function(name, variant, inp, args, outdir, verbose = TRUE) {
+run_and_dump <- function(name, variant, inp, args, outdir, verbose = TRUE, slim = FALSE) {
   if (verbose) cat(sprintf("== %s [%s]\n", name, variant)); flush.console()
+  if (variant == "default") unlink(outdir, recursive = TRUE)   # no stale files (variants are regenerated afterwards)
+  else unlink(outdir, recursive = TRUE)
   plain <- run_treewas_once(inp, args, instrument = FALSE)
   if (!is.null(plain$error)) {
     if (verbose) cat("   R ERROR (plain):", plain$error, "\n")
@@ -418,7 +432,7 @@ run_and_dump <- function(name, variant, inp, args, outdir, verbose = TRUE) {
   if (!cmp$identical) warning("plain and instrumented results differ for ", name, "/", variant, ": ", cmp$detail)
   cap <- as.list(.CAP)
   ctx <- list(name = name, variant = variant, inp = inp, args = args, res = inst$res, cap = cap,
-              warnings = inst$warnings, stdout = inst$stdout, secs_plain = plain$seconds, secs_instr = inst$seconds)
+              warnings = inst$warnings, stdout = inst$stdout, slim = slim, secs_plain = plain$seconds, secs_instr = inst$seconds)
   dumped <- dump_pipeline(outdir, ctx)
   write_json(meta_json(ctx, cmp, dumped), file.path(outdir, "meta.json"))
   invisible(inst$res)

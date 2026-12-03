@@ -216,10 +216,12 @@ gen_categorical <- function() {
   stopifnot(length(unique(lev)) == 4, min(table(lev)) >= 3)
   phen <- c("alpha", "beta", "gamma", "delta")[lev]; names(phen) <- names(lev)
   s <- relabel(list(snps = sim$snps, phen = phen, tree = tree), "g", 606)
-  s$snps <- colnames_loci(s$snps)
+  # NOTE: locus names are "1".."500" (= column index) ON PURPOSE: the categorical pairwise post-hoc step of treeWAS()
+  # does snps.sig <- sort(as.numeric(<locus names>)) and uses the result as COLUMN INDICES, so it only works with such names.
+  colnames(s$snps) <- as.character(seq_len(ncol(s$snps)))
   s$notes <- c("coalescent.sim(n.ind=50, n.snps=500, n.snps.assoc=8, seed=66). 4-level string phenotype (alpha/beta/gamma/delta) built from the binary phen + clade labels + 6% noise.",
                "Run with phen.type = 'categorical'.")
-  s$extra <- list(snps_assoc = sprintf("L%04d", sim$snps.assoc), level_counts = as.list(table(phen)))
+  s$extra <- list(snps_assoc = as.character(sim$snps.assoc), level_counts = as.list(table(phen)))
   s
 }
 
