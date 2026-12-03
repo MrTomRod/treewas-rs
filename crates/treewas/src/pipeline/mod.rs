@@ -134,6 +134,8 @@ pub enum PhenKind {
 /// | NA mask for equal NA counts | intended | intended | R's scrambled pattern |
 /// | categorical: constant locus, NaN null | score 0 / dropped | score 0 / dropped | error |
 /// | categorical pairwise step | fixed (aligned, by locus position) | fixed | R's bugs |
+/// | continuous reconstruction (`fastAnc`) | the same O(n) algorithm in all modes (equal to R to ~1e-12, not bit-identical) | | |
+/// | ties in discrete ML reconstruction | first maximum in all modes (upstream R's random tie breaking is not replayed) | | |
 ///
 /// *Reference R* is treeWAS + phangorn with the patches of
 /// `validation/patches/` (every bug fixed here has a patch); *upstream R* is the
