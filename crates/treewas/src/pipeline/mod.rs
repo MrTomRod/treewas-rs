@@ -221,13 +221,6 @@ pub struct TreeWasOptions {
     /// [`TreeWasResult::seed`], so the run can be reproduced.  `Native`
     /// accepts any `u64`; the R modes need a value that fits an `i32`.
     pub seed: Option<u64>,
-    /// *[`Mode::UpstreamR`] only*: emulate R's handling of logical or
-    /// character genotype input, which the driver converts to a logical matrix,
-    /// so that the real loci are coerced like the simulated ones
-    /// (`as.logical` turns ambiguous ACCTRAN states into 1).  The readers of
-    /// [`crate::io`] produce numbers (R's numeric case), hence the default
-    /// `false`.
-    pub logical_input: bool,
     /// Run the pairwise post-hoc tests for categorical phenotypes.
     pub pairwise: bool,
     /// Also return the simulated tip matrix and reconstructions (memory
@@ -265,7 +258,6 @@ impl Default for TreeWasOptions {
             p_value_correct: Correction::Bonferroni,
             p_value_by: By::Count,
             seed: None,
-            logical_input: false,
             pairwise: true,
             keep_simulated: false,
             keep_reconstruction: false,
@@ -770,7 +762,7 @@ fn treewas_impl(
     };
     let recon_real = if need_rec {
         Some(match opts.snps_reconstruction {
-            AsrType::Parsimony => Recon::Acctran(acctran(real_levels, opts.logical_input)?),
+            AsrType::Parsimony => Recon::Acctran(acctran(real_levels, false)?),
             AsrType::Ml => Recon::Ml(real_levels),
         })
     } else {

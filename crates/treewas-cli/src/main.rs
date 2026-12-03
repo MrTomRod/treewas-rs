@@ -175,10 +175,6 @@ struct RunArgs {
     /// the bugs of the unpatched package).
     #[arg(long, value_enum, default_value_t = ModeArg::Native)]
     mode: ModeArg,
-    /// Emulate R's treatment of logical/character genotype input (real loci
-    /// reconstructed like simulated ones); only with --mode upstream-r.
-    #[arg(long)]
-    logical_input: bool,
     /// Transform a numeric phenotype before the analysis (`rank` = average
     /// ranks, as the vignette's phen.cont.rank).
     #[arg(long, value_enum, default_value_t = TransformArg::None)]
@@ -330,7 +326,6 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
             ModeArg::ReferenceR => Mode::ReferenceR,
             ModeArg::UpstreamR => Mode::UpstreamR,
         },
-        logical_input: a.logical_input,
         phen_transform: match a.phen_transform {
             TransformArg::None => PhenTransform::None,
             TransformArg::Rank => PhenTransform::Rank,
@@ -586,7 +581,6 @@ fn summary(
             "phen_reconstruction": format!("{:?}", a.phen_reconstruction).to_lowercase(),
             "correct_prop": a.correct_prop,
             "na_rm": !a.no_na_rm,
-            "logical_input": a.logical_input,
             "threads": a.threads,
         },
         "data": {

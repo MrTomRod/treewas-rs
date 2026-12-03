@@ -796,8 +796,38 @@ impl ScoreContext {
         Ok(out)
     }
 
+    /// Like [`ScoreContext::score_matrix_f64`] for a matrix of known shape: the
+    /// number of rows must equal [`ScoreContext::n_rows`] (the phenotype's
+    /// length for the terminal test, the number of nodes otherwise) and
+    /// `data.len()` must be `n_rows * n_cols`; otherwise an error is returned
+    /// (instead of scoring a mis-shaped matrix).
+    pub fn score_matrix_f64_shaped(
+        &self,
+        data: &[f64],
+        n_rows: usize,
+        n_cols: usize,
+    ) -> Result<Vec<f64>> {
+        if n_rows != self.n_rows {
+            return Err(Error::InvalidData(format!(
+                "{} test: the genotype matrix has {n_rows} rows but the phenotype \
+                 (or reconstruction) has {} entries",
+                self.test.name(),
+                self.n_rows
+            )));
+        }
+        if n_rows.checked_mul(n_cols) != Some(data.len()) {
+            return Err(Error::InvalidData(format!(
+                "genotype data has {} values but {n_rows} x {n_cols} were expected",
+                data.len()
+            )));
+        }
+        self.score_matrix_f64(data)
+    }
+
     /// Score every column of a column-major `f64` matrix with `n_rows()`
-    /// rows (`NaN` = `NA`) in parallel.
+    /// rows (`NaN` = `NA`) in parallel.  Errors if the length is not a
+    /// multiple of the number of rows; use
+    /// [`ScoreContext::score_matrix_f64_shaped`] when the shape is known.
     pub fn score_matrix_f64(&self, data: &[f64]) -> Result<Vec<f64>> {
         let n = self.n_rows;
         if n == 0 || !data.len().is_multiple_of(n) {

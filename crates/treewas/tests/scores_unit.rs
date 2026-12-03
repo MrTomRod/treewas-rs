@@ -352,3 +352,18 @@ fn wrong_dimensions_are_errors_not_panics() {
         .is_err()
     );
 }
+
+#[test]
+fn shaped_f64_scoring_validates_shapes() {
+    use treewas::scores::{ScoreContext, ScoreOptions, Test};
+    let phen = [0.0, 1.0, 1.0, 0.0];
+    let ctx = ScoreContext::new(Test::Terminal, &phen, None, ScoreOptions::default()).unwrap();
+    let data = [0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0]; // 4 x 2
+    assert_eq!(ctx.score_matrix_f64_shaped(&data, 4, 2).unwrap().len(), 2);
+    // wrong number of rows (genotype matrix vs phenotype), wrong length, overflow
+    assert!(ctx.score_matrix_f64_shaped(&data, 2, 4).is_err());
+    assert!(ctx.score_matrix_f64_shaped(&data[..7], 4, 2).is_err());
+    assert!(ctx.score_matrix_f64_shaped(&data, 4, 3).is_err());
+    assert!(ctx.score_matrix_f64_shaped(&data, 4, usize::MAX).is_err());
+    assert!(ctx.score_matrix_f64(&data[..7]).is_err());
+}

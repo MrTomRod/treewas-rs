@@ -175,7 +175,6 @@ def treewas(
     p_value_by: str = "count",
     seed: Optional[int] = None,
     mode: str = "native",
-    logical_input: bool = False,
     phen_transform: str = "none",
     pairwise: bool = True,
     keep_simulated: bool = False,
@@ -246,8 +245,6 @@ def treewas(
         ``result.seed``.
     mode
         ``"native"``, ``"reference-r"`` or ``"upstream-r"`` (see above).
-    logical_input
-        ``"upstream-r"`` only: emulate R's logical/character genotype input.
     phen_transform
         ``"none"`` (default) or ``"rank"`` (average ranks of a numeric
         phenotype, as the vignette's ``phen.cont.rank``).
@@ -304,7 +301,6 @@ def treewas(
         p_value_by=p_value_by,
         seed=seed,
         mode=mode,
-        logical_input=logical_input,
         phen_transform=phen_transform,
         pairwise=pairwise,
         keep_simulated=keep_simulated,

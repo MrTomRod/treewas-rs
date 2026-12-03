@@ -32,7 +32,6 @@ def run_treewas(
     p_value_by: str = ...,
     seed: Optional[int] = ...,
     mode: str = ...,
-    logical_input: bool = ...,
     phen_transform: str = ...,
     pairwise: bool = ...,
     keep_simulated: bool = ...,

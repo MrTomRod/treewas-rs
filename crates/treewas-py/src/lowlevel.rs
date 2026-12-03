@@ -188,14 +188,8 @@ fn score_impl<'py>(
     correct_prop: bool,
     categorical: bool,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let (n_rows, _, data) = f64_colmajor(snps)?;
+    let (n_rows, n_cols, data) = f64_colmajor(snps)?;
     let phen = phen.as_array().to_vec();
-    if n_rows != phen.len() {
-        return bad(format!(
-            "the genotype matrix has {n_rows} rows but the phenotype has {} entries",
-            phen.len()
-        ));
-    }
     let edges = match tree {
         Some(t) => Some(Edges::from_tree(&prepared_tree(t)?).map_err(err)?),
         None => None,
@@ -208,7 +202,7 @@ fn score_impl<'py>(
     let out = py
         .detach(|| {
             ScoreContext::new(test, &phen, edges.as_ref(), opts)
-                .and_then(|c| c.score_matrix_f64(&data))
+                .and_then(|c| c.score_matrix_f64_shaped(&data, n_rows, n_cols))
         })
         .map_err(err)?;
     Ok(arr1(py, out))

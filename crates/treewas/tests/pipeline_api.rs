@@ -202,28 +202,6 @@ fn chunked_ml_reconstruction_equals_one_shot_reconstruction() {
 }
 
 #[test]
-fn strict_logical_input_coerces_real_loci_like_simulated_ones() {
-    let (s, p, t) = load("small_na");
-    let strict = TreeWasOptions {
-        mode: Mode::UpstreamR,
-        ..opts()
-    };
-    let a = treewas(s.clone(), p.clone(), t.clone(), &strict).unwrap();
-    let o = TreeWasOptions {
-        logical_input: true,
-        ..strict.clone()
-    };
-    let b = treewas(s, p, t, &o).unwrap();
-    // simulated scores are unchanged, terminal scores too; the real
-    // reconstruction-based scores see 1 instead of the fractional states
-    assert_eq!(a.tests[1].corr_sim, b.tests[1].corr_sim);
-    assert_eq!(a.tests[0].corr_dat, b.tests[0].corr_dat);
-    assert!(
-        a.tests[1].corr_dat != b.tests[1].corr_dat || a.tests[2].corr_dat != b.tests[2].corr_dat
-    );
-}
-
-#[test]
 fn native_results_do_not_depend_on_the_thread_count() {
     let (s, p, t) = load("small_na");
     let o = |threads| TreeWasOptions {
@@ -265,7 +243,13 @@ fn monte_carlo_p_values_never_zero_and_ties_use_a_tolerance() {
     use treewas::significance::{PValueKind, SigOptions, get_sig_snps};
     // null scores with a tie that differs in the last bits
     let sim: Vec<f64> = (0..200)
-        .map(|i| if i < 10 { 0.5 + (i as f64) * 1e-16 } else { (i % 50) as f64 / 100.0 })
+        .map(|i| {
+            if i < 10 {
+                0.5 + (i as f64) * 1e-16
+            } else {
+                (i % 50) as f64 / 100.0
+            }
+        })
         .collect();
     let dat = [0.5, 0.9, 0.25];
     let names: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
@@ -279,7 +263,11 @@ fn monte_carlo_p_values_never_zero_and_ties_use_a_tolerance() {
     // genuinely larger ones
     let ge = sim.iter().filter(|&&v| v >= 0.5 - 1e-10 * 0.5).count();
     assert!((r.p_vals[0] - (1 + ge) as f64 / 201.0).abs() < 1e-15);
-    assert!(r.p_vals[1] > 0.0 && (r.p_vals[1] - 1.0 / 201.0).abs() < 1e-15, "{:?}", r.p_vals);
+    assert!(
+        r.p_vals[1] > 0.0 && (r.p_vals[1] - 1.0 / 201.0).abs() < 1e-15,
+        "{:?}",
+        r.p_vals
+    );
     assert_eq!(r.min_p, 1.0 / 201.0);
     // R's definition can report exactly 0
     let rr = get_sig_snps(&dat, &sim, &names, &SigOptions::default()).unwrap();
