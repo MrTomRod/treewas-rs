@@ -85,6 +85,12 @@ def test_simulate_snps_matches_r(sb):
     assert sim.snps.shape == want.shape
     assert sim.sample_names == list(want.index)
     np.testing.assert_array_equal(sim.snps, want.to_numpy())
+    # poly_threshold forwarded and validated
+    sim_hi = treewas.simulate_snps(tree, 50, ns, seed=1, poly_threshold=0.2)
+    counts = sim_hi.snps.sum(axis=0)
+    assert (counts >= 6).all() and (counts <= sim_hi.snps.shape[0] - 6).all()
+    with pytest.raises(treewas.TreeWasError):
+        treewas.simulate_snps(tree, 10, ns, seed=1, poly_threshold=0.5)
 
 
 def test_scores_match_r(sb):

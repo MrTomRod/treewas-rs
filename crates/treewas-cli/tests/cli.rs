@@ -405,3 +405,65 @@ fn single_number_n_subs_is_a_one_class_distribution() {
     let s = json(&out.join("summary.json"));
     assert_eq!(s["data"]["n_subs"]["counts"], serde_json::json!([3]));
 }
+
+#[test]
+fn poly_threshold_cli_option_summary_validation_and_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    // default recorded in summary.json
+    let out_def = tmp.path().join("def/");
+    cmd("small_binary", &out_def)
+        .args(["--test", "terminal", "--n-snps-sim", "100"])
+        .assert()
+        .success();
+    let s_def = json(&out_def.join("summary.json"));
+    assert_eq!(s_def["settings"]["poly_threshold"], 0.01);
+
+    // custom value 0.25 triggers low-MAF warning on small_binary (30 tips)
+    let out_hi = tmp.path().join("hi/");
+    cmd("small_binary", &out_hi)
+        .args([
+            "--test",
+            "terminal",
+            "--n-snps-sim",
+            "100",
+            "--poly-threshold",
+            "0.25",
+        ])
+        .assert()
+        .success()
+        .stderr(predicates_contains("--poly-threshold"));
+    let s_hi = json(&out_hi.join("summary.json"));
+    assert_eq!(s_hi["settings"]["poly_threshold"], 0.25);
+    assert!(
+        s_hi["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("minor-allele count"))
+    );
+
+    // 0 is accepted (polymorphic loci with >= 1 copy of each allele)
+    let out_zero = tmp.path().join("zero/");
+    cmd("small_binary", &out_zero)
+        .args([
+            "--test",
+            "terminal",
+            "--n-snps-sim",
+            "100",
+            "--poly-threshold",
+            "0",
+        ])
+        .assert()
+        .success();
+    let s_zero = json(&out_zero.join("summary.json"));
+    assert_eq!(s_zero["settings"]["poly_threshold"], 0.0);
+
+    // out-of-range values fail cleanly
+    for bad in ["-0.1", "0.5", "0.9", "NaN"] {
+        cmd("small_binary", &tmp.path().join("bad/"))
+            .arg(format!("--poly-threshold={bad}"))
+            .assert()
+            .code(1)
+            .stderr(predicates_contains("poly-threshold"));
+    }
+}

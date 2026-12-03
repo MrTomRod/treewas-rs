@@ -39,6 +39,7 @@ def run_treewas(
     keep_pairwise_null: bool = ...,
     sum_mode: Optional[str] = ...,
     threads: Optional[int] = ...,
+    poly_threshold: float = ...,
 ) -> dict[str, Any]: ...
 def fitch_n_subs(
     snps: npt.NDArray[Any],
@@ -67,6 +68,7 @@ def simulate_snps(
     seed: Optional[int] = ...,
     mode: str = ...,
     poisson_mean: Optional[float] = ...,
+    poly_threshold: float = ...,
 ) -> tuple[npt.NDArray[np.uint8], list[str]]: ...
 def terminal_score(
     snps: npt.NDArray[Any],
