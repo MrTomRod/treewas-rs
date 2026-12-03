@@ -400,13 +400,21 @@ def reconstruct_phenotype(
     return PhenotypeReconstruction(v, node_names, typ, meth)
 
 
-class Simulation(NamedTuple):
-    """Simulated genotypes at the tips."""
-
+class _SimulationBase(NamedTuple):
     #: tips x loci, ``uint8`` (0/1)
     snps: npt.NDArray[np.uint8]
     #: tip labels of the (processed) tree, row order of ``snps``
     sample_names: list[str]
+
+
+class Simulation(_SimulationBase):
+    """Simulated genotypes at the tips (``snps``, ``sample_names``).
+
+    A two-field tuple; the ``seed`` attribute is the seed that was used (the
+    given one, or the freshly drawn one when ``seed=None``).
+    """
+
+    seed: int = 0
 
 
 def simulate_snps(
@@ -430,20 +438,24 @@ def simulate_snps(
     With ``mode="reference-r"`` and the same ``seed`` the matrix equals
     reference R's ``snp.sim`` output (``"upstream-r"``: upstream's, including
     its invalid edge order).
+    With ``seed=None`` a fresh random seed is drawn (so repeated calls differ);
+    it is available as ``result.seed``.
     """
     ns = n_subs_input(n_subs)
     if ns is None and poisson_mean is None:
         raise TreeWasError("n_subs (or poisson_mean) is required")
-    m, names = _treewas.simulate_snps(
+    m, names, used = _treewas.simulate_snps(
         tree_text(tree),
         n_snps,
         ns,
-        1 if seed is None else seed,
+        seed,
         mode,
         poisson_mean,
         poly_threshold,
     )
-    return Simulation(m, names)
+    sim = Simulation(m, names)
+    sim.seed = used
+    return sim
 
 
 def _matrix(x: Any) -> Any:

@@ -28,3 +28,23 @@ def test_to_frame_significant_follows_the_significant_set_at_ties():
         got = set(frame.index[frame[f"{name}.significant"]])
         assert got == want, name
     assert set(frame.index[frame["significant_any"]]) == set(res.combined)
+
+
+def test_simulate_snps_seed_none_is_random_and_reported():
+    # finding 4: seed=None used to mean seed=1
+    ns = [5.0, 3.0]
+    a = treewas.simulate_snps(TREE8, 50, ns)
+    b = treewas.simulate_snps(TREE8, 50, ns)
+    assert not np.array_equal(a.snps, b.snps)
+    assert a.seed != b.seed
+    # the reported seed reproduces the draw
+    again = treewas.simulate_snps(TREE8, 50, ns, seed=a.seed)
+    np.testing.assert_array_equal(a.snps, again.snps)
+    # explicit seeds are reproducible and reported; two-field unpacking works
+    snps, names = treewas.simulate_snps(TREE8, 50, ns, seed=7)
+    c = treewas.simulate_snps(TREE8, 50, ns, seed=7)
+    np.testing.assert_array_equal(snps, c.snps)
+    assert c.seed == 7 and names == c.sample_names
+    # R modes draw an i32-sized seed
+    r = treewas.simulate_snps(TREE8, 20, ns, mode="reference-r")
+    assert 0 <= r.seed <= 2**31 - 1

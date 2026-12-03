@@ -576,14 +576,7 @@ fn treewas_impl(
     // seed: Native any u64, the R modes an i32; none given -> draw and report
     let seed_used: u64 = match opts.seed {
         Some(s) => s,
-        None => {
-            if opts.mode.is_r() {
-                crate::simulate::random_seed() as u64
-            } else {
-                ((crate::simulate::random_seed() as u64) << 32)
-                    | crate::simulate::random_seed() as u64
-            }
-        }
+        None => crate::simulate::draw_seed(opts.mode.is_r()),
     };
     if opts.mode.is_r() && seed_used > i32::MAX as u64 {
         return Err(Error::InvalidArgument(format!(

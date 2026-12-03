@@ -115,7 +115,7 @@ Lower-level functions are also exported from `treewas`:
 
 - `fitch_n_subs`
 - `reconstruct_snps`, `reconstruct_phenotype`
-- `simulate_snps` (also takes `mode=`, `poisson_mean=`, `poly_threshold=`)
+- `simulate_snps` (also takes `mode=`, `poisson_mean=`, `poly_threshold=`; with `seed=None` it draws a fresh random seed, reported as `result.seed`)
 - `terminal_score`, `simultaneous_score`, `subsequent_score`
 - `read_snps(path, *, transpose=False, delimiter=None, id_column=None)` and
   `read_phen(path, *, column=None, id_column=None, delimiter=None, header=None)` — accept

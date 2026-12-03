@@ -149,7 +149,7 @@ pub fn simulate_snps<'py>(
     mode: String,
     poisson_mean: Option<f64>,
     poly_threshold: f64,
-) -> PyResult<(Bound<'py, PyAny>, Vec<String>)> {
+) -> PyResult<(Bound<'py, PyAny>, Vec<String>, u64)> {
     let t = prepared_tree(tree)?;
     let ns = match (n_subs, poisson_mean) {
         (Some(_), Some(_)) => return bad("give either n_subs or poisson_mean, not both"),
@@ -158,7 +158,8 @@ pub fn simulate_snps<'py>(
         (None, None) => return bad("n_subs (or poisson_mean) is required"),
     };
     let mode = crate::run::parse_mode(&mode)?;
-    let seed = seed.unwrap_or(1);
+    // no seed given: draw a fresh one (reported back to the caller)
+    let seed = seed.unwrap_or_else(|| treewas::simulate::draw_seed(mode.is_r()));
     let opts = SimOptions {
         strict_r_edge_order: mode.is_upstream(),
         poly_threshold,
@@ -179,7 +180,7 @@ pub fn simulate_snps<'py>(
         .map_err(err)?;
     let rows = m.row_names().to_vec();
     let arr = fortran_array(py, m.n_rows(), m.n_cols(), m.as_slice().to_vec())?;
-    Ok((arr.into_any(), rows))
+    Ok((arr.into_any(), rows, seed))
 }
 
 fn score_impl<'py>(
