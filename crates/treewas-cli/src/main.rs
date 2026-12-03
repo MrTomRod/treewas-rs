@@ -145,15 +145,12 @@ struct RunArgs {
     /// Number of threads (default: all cores).
     #[arg(long)]
     threads: Option<usize>,
-    /// Reproduce R wherever the default deviates (bugs fixed in this port).
+    /// Reproduce upstream R wherever the default deviates (bugs fixed in this port,
+    /// incl. the ambiguous-state rule of the reconstruction).
     #[arg(long)]
     strict_r: bool,
-    /// Reconstruct simulated loci like real ones (keep fractional states at
-    /// ambiguous nodes, which R only does for the real loci).
-    #[arg(long)]
-    consistent_ambiguity: bool,
     /// Emulate R's treatment of logical/character genotype input (real loci
-    /// reconstructed like simulated ones; see --consistent-ambiguity).
+    /// reconstructed like simulated ones); only with --strict-r.
     #[arg(long)]
     logical_input: bool,
     /// Keep the numeric phenotype values for >2 levels (R analyses their ranks).
@@ -297,7 +294,6 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
         },
         seed: a.seed,
         strict_r: a.strict_r,
-        consistent_ambiguity: a.consistent_ambiguity,
         logical_input: a.logical_input,
         keep_numeric_phen_values: a.keep_numeric_phen,
         pairwise: !a.no_pairwise,
@@ -524,7 +520,6 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
             "correct_prop": a.correct_prop,
             "na_rm": !a.no_na_rm,
             "strict_r": a.strict_r,
-            "consistent_ambiguity": a.consistent_ambiguity,
             "logical_input": a.logical_input,
             "keep_numeric_phen": a.keep_numeric_phen,
             "threads": a.threads,

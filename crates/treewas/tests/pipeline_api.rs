@@ -61,24 +61,42 @@ fn same_seed_same_result_and_thread_count_does_not_matter() {
 }
 
 #[test]
-fn consistent_ambiguity_only_changes_simulated_reconstruction_scores() {
+fn fixed_ambiguity_rule_differs_from_strict_r_only_in_reconstruction_scores() {
     let (s, p, t) = load("small_na");
-    let a = treewas(s.clone(), p.clone(), t.clone(), &opts()).unwrap();
+    let fixed = treewas(s.clone(), p.clone(), t.clone(), &opts()).unwrap();
     let o = TreeWasOptions {
-        consistent_ambiguity: true,
+        strict_r: true,
         ..opts()
     };
-    let b = treewas(s, p, t, &o).unwrap();
-    // terminal scores and all real-locus scores are unaffected
-    assert_eq!(a.tests[0].corr_sim, b.tests[0].corr_sim);
-    for (x, y) in a.tests.iter().zip(&b.tests) {
-        assert_eq!(x.corr_dat, y.corr_dat);
+    let strict = treewas(s, p, t, &o).unwrap();
+    // terminal scores do not use reconstructions
+    assert_eq!(fixed.tests[0].corr_dat, strict.tests[0].corr_dat);
+    assert_eq!(fixed.tests[0].corr_sim, strict.tests[0].corr_sim);
+    // with missing data the node values of real and simulated loci differ
+    assert!((1..3).any(|k| fixed.tests[k].corr_dat != strict.tests[k].corr_dat));
+    assert!((1..3).any(|k| fixed.tests[k].corr_sim != strict.tests[k].corr_sim));
+}
+
+#[test]
+fn without_missing_data_only_simulated_loci_change() {
+    // no NA: real loci are identical under both rules (state sets {0,1} give
+    // 1/2 either way); simulated loci keep 1/2 where upstream coerces to 1
+    let (s, p, t) = load("small_binary");
+    let fixed = treewas(s.clone(), p.clone(), t.clone(), &opts()).unwrap();
+    let strict = treewas(
+        s,
+        p,
+        t,
+        &TreeWasOptions {
+            strict_r: true,
+            ..opts()
+        },
+    )
+    .unwrap();
+    for k in 0..3 {
+        assert_eq!(fixed.tests[k].corr_dat, strict.tests[k].corr_dat);
     }
-    // the null of the reconstruction-based tests differs (fractional
-    // ancestral states with missing data as a third state)
-    assert!(
-        a.tests[1].corr_sim != b.tests[1].corr_sim || a.tests[2].corr_sim != b.tests[2].corr_sim
-    );
+    assert!(fixed.tests[1].corr_sim != strict.tests[1].corr_sim);
 }
 
 #[test]
@@ -183,12 +201,16 @@ fn chunked_ml_reconstruction_equals_one_shot_reconstruction() {
 }
 
 #[test]
-fn logical_input_coerces_real_loci_like_simulated_ones() {
+fn strict_logical_input_coerces_real_loci_like_simulated_ones() {
     let (s, p, t) = load("small_na");
-    let a = treewas(s.clone(), p.clone(), t.clone(), &opts()).unwrap();
+    let strict = TreeWasOptions {
+        strict_r: true,
+        ..opts()
+    };
+    let a = treewas(s.clone(), p.clone(), t.clone(), &strict).unwrap();
     let o = TreeWasOptions {
         logical_input: true,
-        ..opts()
+        ..strict.clone()
     };
     let b = treewas(s, p, t, &o).unwrap();
     // simulated scores are unchanged, terminal scores too; the real

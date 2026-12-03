@@ -12,13 +12,35 @@
 #          crates/treewas/tests/fixtures/pipeline/<name>/...                      (golden outputs)
 #          crates/treewas/tests/fixtures/pipeline/_components/...                 (component fixtures)
 # Format documentation: validation/FIXTURES.md.   Everything is deterministic (fixed seeds).
+#
+# FIXED-R fixtures (patched R, see validation/patches/README.md): use the wrapper
+#
+#   validation/gen_fixtures_fixed.sh [dataset ...]
+#
+# which applies the patch files to a temporary COPY of ref/treeWAS on the host (the image has neither `patch` nor `git`),
+# mounts it at /patched and runs this script with TREEWAS_PATCHED_SRC=/patched TREEWAS_PATCHES=<patch file names>.  The
+# patched copy is installed with `R CMD INSTALL` into a temporary library that shadows the image's upstream treeWAS;
+# ref/ and the image stay untouched.  Outputs go to crates/treewas/tests/fixtures/pipeline_fixed/ (datasets, _components
+# and the canonical-object check are not rewritten) and every meta.json gets a `patches_applied` entry.
 
 options(warn = 1, stringsAsFactors = FALSE, digits = 15)
 pdf(NULL)   # treeWAS calls par(); avoid creating Rplots.pdf
+PATCHES <- Filter(nzchar, strsplit(Sys.getenv("TREEWAS_PATCHES", ""), ",")[[1]])
+PATCHED_SRC <- Sys.getenv("TREEWAS_PATCHED_SRC", "")
+if (length(PATCHES)) {
+  if (!nzchar(PATCHED_SRC)) stop("TREEWAS_PATCHES needs TREEWAS_PATCHED_SRC (use validation/gen_fixtures_fixed.sh)")
+  td <- tempfile("treewas-patched-"); dir.create(td)
+  lib <- file.path(td, "lib"); dir.create(lib)
+  st <- system2("R", c("CMD", "INSTALL", "--no-docs", "--no-build-vignettes", paste0("--library=", lib), shQuote(PATCHED_SRC)))
+  if (st != 0) stop("R CMD INSTALL of the patched package failed")
+  .libPaths(c(lib, .libPaths()))
+}
 suppressMessages({ library(treeWAS); library(ape); library(phangorn) })
+if (length(PATCHES)) stopifnot(startsWith(find.package("treeWAS"), td))
 for (f in c("io.R", "datasets.R", "instrument.R", "pipeline.R", "components.R")) source(file.path("validation", "R", f))
+if (length(PATCHES)) REF_R_DIR <- file.path(PATCHED_SRC, "R")   # instrumentation re-parses the PATCHED sources
 
-FIX <- file.path("crates", "treewas", "tests", "fixtures", "pipeline")
+FIX <- file.path("crates", "treewas", "tests", "fixtures", if (length(PATCHES)) "pipeline_fixed" else "pipeline")
 DS  <- file.path("validation", "datasets")
 dir.create(FIX, recursive = TRUE, showWarnings = FALSE)
 dir.create(FX_TMP, recursive = TRUE, showWarnings = FALSE)
@@ -59,7 +81,7 @@ for (nm_ in names(SPEC)) {
   if (!selected(nm_)) next
   sp <- SPEC[[nm_]]
   d <- sp$gen()
-  write_dataset(nm_, d)
+  if (!length(PATCHES)) write_dataset(nm_, d)
   inp <- read_dataset_inputs(file.path(DS, nm_))
   # for the 'example' only: the canonical vignette call on the in-memory package objects
   res0 <- run_and_dump(nm_, "default", inp, sp$args, file.path(FIX, nm_))
@@ -72,7 +94,7 @@ for (nm_ in names(SPEC)) {
 
 # The canonical vignette call on the in-memory package objects (tree object has pruningwise order and NODE_ labels,
 # which differ from ape::read.tree(tree.nwk) numbering) vs the file-based run used for the fixtures.
-if (selected("example")) {
+if (selected("example") && !length(PATCHES)) {
   e <- new.env(); data("snps", "phen", "tree", package = "treeWAS", envir = e)
   canon <- run_treewas_once(list(snps = get.binary.snps(e$snps), phen = e$phen, tree = e$tree), list())
   fileb <- run_treewas_once(read_dataset_inputs(file.path(DS, "example")), list())
@@ -91,5 +113,5 @@ if (selected("example")) {
   write_json(info, file.path(FIX, "example", "canonical_object_run.json"))
 }
 
-if (selected("components")) make_components(file.path(FIX, "_components"))
+if (selected("components") && !length(PATCHES)) make_components(file.path(FIX, "_components"))
 cat("DONE\n")

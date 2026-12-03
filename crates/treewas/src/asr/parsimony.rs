@@ -115,6 +115,7 @@ pub struct Acctran {
     value: [f64; 8],
     code: [u8; 8],
     binary_branch: bool,
+    levels: SnpLevels,
 }
 
 /// Scratch space of an [`Acctran`] kernel (one per thread).
@@ -139,6 +140,21 @@ impl Acctran {
                 *ts = 1 << levels.index_of(code as u8);
             }
         }
+        let (value, code) = Self::tables(levels, false);
+        Ok(Acctran {
+            prog,
+            tip_set,
+            value,
+            code,
+            binary_branch: levels.n_real() == 2,
+            levels,
+        })
+    }
+
+    /// Value/code of a node by its final state-set mask.  `fixed`: the
+    /// consistent ambiguity rule (see [`Acctran::fixed_ambiguity`]); otherwise
+    /// upstream's raw "state 1" column.
+    fn tables(levels: SnpLevels, fixed: bool) -> ([f64; 8], [u8; 8]) {
         let mut value = [f64::NAN; 8];
         let mut code = [CODE_NA; 8];
         let na_bit = if levels.has_na {
@@ -149,9 +165,14 @@ impl Acctran {
         for set in 1u8..8 {
             let pc = set.count_ones() as f64;
             let v = if levels.n_real() == 2 {
-                // binary branch: NA iff the set is exactly {NA}, else P(state "1")
+                // binary branch: NA iff the set is exactly {NA}
                 if na_bit != 0 && set == na_bit {
                     f64::NAN
+                } else if fixed {
+                    // weight of state 1 among the non-missing states
+                    let p0 = (levels.has0 && set & 1 != 0) as u8 as f64;
+                    let p1 = (set & (1 << levels.index_of(1)) != 0) as u8 as f64;
+                    p1 / (p0 + p1)
                 } else if set & (1 << 1) != 0 {
                     1.0 / pc
                 } else {
@@ -176,13 +197,23 @@ impl Acctran {
                 CODE_THIRD
             };
         }
-        Ok(Acctran {
-            prog,
-            tip_set,
-            value,
-            code,
-            binary_branch: levels.n_real() == 2,
-        })
+        (value, code)
+    }
+
+    /// Use the *consistent* treatment of ambiguous nodes (the fix of
+    /// `validation/patches/0001-consistent-ambiguous-asr.patch`): the value of a
+    /// binary node is the weight of state 1 among its non-missing states,
+    /// `p1 / (p0 + p1)`, so `{0}→0, {1}→1, {0,1}→1/2, {1,NA}→1, {0,NA}→0,
+    /// {0,1,NA}→1/2` (and `NA` for `{NA}`).  Upstream R takes the raw "state 1"
+    /// column of the normalised set, which is asymmetric in the presence of the
+    /// third state NA (`{1,NA}→1/2`, `{0,NA}→0`, `{0,1,NA}→1/3`).  The
+    /// default (`Acctran::new`) is upstream's rule; without NA in the data both
+    /// rules coincide.  No effect on the non-binary branch.
+    pub fn fixed_ambiguity(mut self, fixed: bool) -> Acctran {
+        let (value, code) = Self::tables(self.levels, fixed);
+        self.value = value;
+        self.code = code;
+        self
     }
 
     /// Mimic `is.logical(snps)` in `get.ancestral.pars`: for logical input
@@ -190,6 +221,9 @@ impl Acctran {
     /// fractional value (`0.5`, `1/3`; ambiguous nodes) becomes `TRUE = 1`.
     /// treeWAS' simulated matrices (`snp.sim`) are logical in R.  No effect
     /// on the non-binary branch (which has no fractional values).
+    ///
+    /// The fixed R no longer coerces fractional values: see
+    /// [`Acctran::fixed_ambiguity`] (combine with `logical_output(false)`).
     pub fn logical_output(mut self, logical: bool) -> Acctran {
         if logical && self.binary_branch {
             for i in 0..8 {

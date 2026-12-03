@@ -142,31 +142,33 @@ pub struct TreeWasOptions {
     pub p_value_by: By,
     /// `seed` (`None` = a random seed is drawn; no R parity then).
     pub seed: Option<i32>,
-    /// Reproduce R wherever the default behaviour deliberately differs
-    /// (bugs fixed): R's edge order in the simulation, R's scrambled NA mask
+    /// Reproduce upstream R wherever the default behaviour deliberately differs
+    /// (bugs fixed): ambiguous ACCTRAN states (see below), R's edge order in the simulation, R's scrambled NA mask
     /// for equal NA counts, ACCTRAN's edge-pair traversal on multifurcating
     /// trees, errors on `NaN` null scores and monomorphic categorical loci,
     /// and the pairwise step's use of locus names as indices and of the
-    /// input-order phenotype.  R's random `multi2di` inside the Fitch score
+    /// input-order phenotype.
+    ///
+    /// **Ambiguous reconstructed states (fixed R).**  Upstream R reconstructs real
+    /// and simulated loci inconsistently: the real matrix is numeric, so
+    /// ambiguous nodes keep fractional values, but the simulated matrix is
+    /// logical and `as.logical` turns every fractional value into 1; and with
+    /// missing data (a third state) the node value, the raw "state 1" column of
+    /// the normalised state set, is asymmetric (`{1,NA}`→1/2, `{0,NA}`→0,
+    /// `{0,1,NA}`→1/3).  By default the *fixed* rule is used for real and
+    /// simulated loci alike: the weight of state 1 among the non-missing states
+    /// (`{0,1}`→1/2, `{1,NA}`→1, `{0,NA}`→0, `{0,1,NA}`→1/2, `{NA}`→`NA`), no
+    /// coercion (see `validation/patches/0001-consistent-ambiguous-asr.patch`).
+    /// Without missing data the only change is that simulated loci keep
+    /// `1/2` where upstream has 1.  `strict_r` restores upstream exactly.  R's random `multi2di` inside the Fitch score
     /// cannot be replayed from the pipeline: supply [`Self::n_subs`] for
     /// multifurcating trees.
     pub strict_r: bool,
-    /// Treat simulated loci like real ones when reconstructing.
-    ///
-    /// **R inconsistency (default `false` = reproduce R):** the real genotype
-    /// matrix is numeric, so ACCTRAN's ambiguous nodes keep fractional values
-    /// (`1/2`, `1/3`); the simulated matrix is *logical*, so `as.logical`
-    /// turns every fractional value into `1`.  Real loci and the null they are
-    /// compared with are therefore reconstructed differently, which biases
-    /// the simultaneous/subsequent null.  `true` keeps fractional values for
-    /// simulated loci too (the consistent treatment; no R parity).
-    pub consistent_ambiguity: bool,
-    /// Emulate R's handling of *logical or character* genotype input: the
-    /// driver converts such matrices to logical, so the real loci are then
-    /// coerced like the simulated ones (`as.logical` turns ambiguous ACCTRAN
-    /// states into 1) and the inconsistency described at
-    /// [`Self::consistent_ambiguity`] does not arise.  The readers of
-    /// [`crate::io`] produce `0/1/NA` numbers (R's numeric case), hence the
+    /// *Strict mode only* (no effect unless [`Self::strict_r`]): emulate R's
+    /// handling of logical or character genotype input, which the driver
+    /// converts to a logical matrix, so that the real loci are coerced like the
+    /// simulated ones (`as.logical` turns ambiguous ACCTRAN states into 1).  The
+    /// readers of [`crate::io`] produce numbers (R's numeric case), hence the
     /// default `false`.
     pub logical_input: bool,
     /// Keep the actual numeric phenotype values for phenotypes with more than
@@ -213,7 +215,6 @@ impl Default for TreeWasOptions {
             p_value_by: By::Count,
             seed: None,
             strict_r: false,
-            consistent_ambiguity: false,
             logical_input: false,
             keep_numeric_phen_values: false,
             pairwise: true,
@@ -614,11 +615,19 @@ fn treewas_impl(
     // ---- 2) real loci
     let t0 = Instant::now();
     let real_levels = SnpLevels::from_matrix(&prep.snps);
+    // fixed R (default): one consistent ambiguity rule for real and simulated
+    // loci; strict R: numeric real / logical simulated matrix, raw state column
+    let acctran = |levels: SnpLevels, logical: bool| -> Result<Acctran> {
+        let k = Acctran::new(&prep.tree, levels, mode)?;
+        Ok(if opts.strict_r {
+            k.logical_output(logical)
+        } else {
+            k.fixed_ambiguity(true)
+        })
+    };
     let recon_real = if need_rec {
         Some(match opts.snps_reconstruction {
-            AsrType::Parsimony => Recon::Acctran(
-                Acctran::new(&prep.tree, real_levels, mode)?.logical_output(opts.logical_input),
-            ),
+            AsrType::Parsimony => Recon::Acctran(acctran(real_levels, opts.logical_input)?),
             AsrType::Ml => Recon::Ml(real_levels),
         })
     } else {
@@ -652,10 +661,7 @@ fn treewas_impl(
     };
     let recon_sim = if need_rec {
         Some(match opts.snps_sim_reconstruction {
-            AsrType::Parsimony => Recon::Acctran(
-                Acctran::new(&prep.tree, sim_levels, mode)?
-                    .logical_output(!opts.consistent_ambiguity),
-            ),
+            AsrType::Parsimony => Recon::Acctran(acctran(sim_levels, true)?),
             AsrType::Ml => Recon::Ml(sim_levels),
         })
     } else {

@@ -241,9 +241,39 @@ impl Report {
     }
 }
 
-fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
-    let fx = fixtures_root().join(case.fixture);
-    let meta = read_json(&fx, "meta.json").unwrap();
+/// Fixture directories searched in order (the fixed-R directory only holds the
+/// files that differ from upstream R's).
+struct Fx(Vec<PathBuf>);
+
+impl Fx {
+    fn new(case: &Case, fixed: bool) -> Fx {
+        let mut v = Vec::new();
+        if fixed {
+            v.push(
+                fixtures_root()
+                    .parent()
+                    .unwrap()
+                    .join("pipeline_fixed")
+                    .join(case.fixture),
+            );
+        }
+        v.push(fixtures_root().join(case.fixture));
+        Fx(v)
+    }
+    fn json(&self, name: &str) -> Option<Value> {
+        self.0.iter().find_map(|d| read_json(d, name))
+    }
+    fn path(&self, rel: &str) -> PathBuf {
+        self.0
+            .iter()
+            .map(|d| d.join(rel))
+            .find(|p| p.exists())
+            .unwrap_or_else(|| self.0[0].join(rel))
+    }
+}
+
+fn compare(case: &Case, res: &TreeWasResult, fx: &Fx, rep: &mut Report) {
+    let meta = read_json(&fixtures_root().join(case.fixture), "meta.json").unwrap();
     let partial = case.parity == Parity::Partial;
     // ---- removals
     let want_ind: Vec<String> = meta["individuals_removed"]
@@ -285,7 +315,7 @@ fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
         meta["n_snps_sim"].as_u64().unwrap() as usize,
     );
     // ---- cleaned data
-    let want = read_tsv_matrix(&fx.join("snps_clean.tsv.gz")).unwrap();
+    let want = read_tsv_matrix(&fx.path("snps_clean.tsv.gz")).unwrap();
     rep.eq(
         "snps rows",
         res.snps.row_names().to_vec(),
@@ -300,7 +330,7 @@ fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
         rep.add("snps_clean values differ".into());
     }
     // ---- tree
-    let tj = read_json(&fx, "tree.json").unwrap();
+    let tj = fx.json("tree.json").unwrap();
     let edge: Vec<[u32; 2]> = tj["edge"]
         .as_array()
         .unwrap()
@@ -328,7 +358,7 @@ fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
         strs(&tj["node_label"]),
     );
     // ---- n.subs
-    let ns = read_json(&fx, "n_subs.json").unwrap();
+    let ns = fx.json("n_subs.json").unwrap();
     if let Some(f) = &res.fitch_counts {
         let want: Vec<u32> = usizes(&ns["fitch_per_locus"])
             .into_iter()
@@ -347,16 +377,16 @@ fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
         );
     }
     // ---- phenotype
-    let pc = read_json(&fx, "phen_clean.json").unwrap();
+    let pc = fx.json("phen_clean.json").unwrap();
     rep.eq("phen names", res.tree.tip_label.clone(), strs(&pc["names"]));
     rep.vec("phen values", &res.phen, &nums(&pc["values"]), 0.0);
     if let Some(pr) = &res.phen_rec {
-        let want = read_json(&fx, "phen_rec.json").unwrap();
+        let want = fx.json("phen_rec.json").unwrap();
         rep.vec("phen_rec", &pr.values, &nums(&want["values"]), 1e-14);
     }
     // ---- scores
-    let sc = read_json(&fx, "scores.json").unwrap();
-    let sig = read_json(&fx, "sig.json").unwrap();
+    let sc = fx.json("scores.json").unwrap();
+    let sig = fx.json("sig.json").unwrap();
     for t in &res.tests {
         let n = t.test.name();
         rep.vec(
@@ -474,7 +504,7 @@ fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
         rep.eq("combined", res.combined.clone(), want_comb);
     }
     // ---- pairwise
-    if let Some(pw) = read_json(&fx, "pairwise.json") {
+    if let Some(pw) = fx.json("pairwise.json") {
         if pw.get("pairs").is_none() {
             if res.pairwise.is_some() {
                 rep.add("pairwise: R skipped the step, we ran it".into());
@@ -543,7 +573,7 @@ fn run_case(case: &Case, strict: bool) -> Report {
     let res = treewas(l.snps, l.phen, l.tree, &l.opts)
         .unwrap_or_else(|e| panic!("{}: {e}", case.fixture));
     let mut rep = Report::default();
-    compare(case, &res, &mut rep);
+    compare(case, &res, &Fx::new(case, !strict), &mut rep);
     rep
 }
 
@@ -592,18 +622,25 @@ fn pipeline_example() {
 }
 
 /// With the R80 sum mode (emulating R's 80-bit `colSums`) every score of every
-/// non-partial case must be bit-identical to R's (strict mode, so that the
-/// fixtures with R-specific behaviour are comparable too); the reconstruction
+/// non-partial case must be bit-identical to R's: strict mode against upstream
+/// R, default mode (where it differs from upstream only in the fixed ways)
+/// against fixed R; the reconstruction
 /// based scores of the continuous phenotype are excluded (see below).
 #[test]
 fn pipeline_scores_bit_identical_in_r80_mode() {
     let mut total = 0usize;
     let mut diff = Vec::new();
-    for case in CASES.iter().filter(|c| c.parity != Parity::Partial) {
-        let mut l = load(case, true);
+    for (case, strict) in CASES
+        .iter()
+        .filter(|c| c.parity != Parity::Partial)
+        .flat_map(|c| [(c, true), (c, false)])
+        .filter(|(c, strict)| *strict || c.parity == Parity::Exact)
+    {
+        let mut l = load(case, strict);
         l.opts.sum_mode = treewas::rstats::SumMode::R80;
         let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
-        let sc = read_json(&fixtures_root().join(case.fixture), "scores.json").unwrap();
+        // default mode is compared with the fixed-R fixtures, strict mode with upstream R's
+        let sc = Fx::new(case, !strict).json("scores.json").unwrap();
         for t in &res.tests {
             let n = t.test.name();
             // `fast_anc` is an equivalent but not bit-identical algorithm
@@ -639,16 +676,18 @@ fn pipeline_scores_bit_identical_in_r80_mode() {
 /// the streaming engine builds chunk by chunk) equal R's stored matrices.
 #[test]
 fn pipeline_kept_matrices_match_fixtures() {
-    for case in CASES
+    for (case, strict) in CASES
         .iter()
         .filter(|c| c.dataset != "example" && c.parity != Parity::Partial)
+        .flat_map(|c| [(c, true), (c, false)])
+        .filter(|(c, strict)| *strict || c.parity == Parity::Exact)
     {
-        let mut l = load(case, true);
+        let mut l = load(case, strict);
         l.opts.keep_simulated = true;
         l.opts.keep_reconstruction = true;
         let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
-        let fx = fixtures_root().join(case.fixture);
-        let want_sim = read_tsv_matrix(&fx.join("sim/snps_sim.tsv.gz")).unwrap();
+        let fx = Fx::new(case, !strict);
+        let want_sim = read_tsv_matrix(&fx.path("sim/snps_sim.tsv.gz")).unwrap();
         let want_sim = want_sim
             .select_rows_by_label(res.tree.tip_label.as_slice())
             .unwrap();
@@ -660,7 +699,7 @@ fn pipeline_kept_matrices_match_fixtures() {
             case.fixture
         );
         let check = |what: &str, got: &treewas::asr::RecMatrix, path: &str| {
-            let Some(want) = read_tsv_geno(&fx.join(path)) else {
+            let Some(want) = read_tsv_geno(&fx.path(path)) else {
                 return;
             };
             let w: Vec<f64> = match want {
@@ -690,5 +729,70 @@ fn pipeline_kept_matrices_match_fixtures() {
             res.snps_sim_rec.as_ref().unwrap(),
             "sim/snps_sim_rec.tsv.gz",
         );
+    }
+}
+
+/// Impact of the fixed ambiguity rule: default (fixed R) vs strict (upstream
+/// R) on every dataset (both are validated against their fixtures above).
+/// Prints a table with `--nocapture`.
+#[test]
+fn pipeline_impact_of_fixed_ambiguity_rule() {
+    eprintln!(
+        "{:44} {:12} {:>14} {:>9} {:>16} {:>9} {:>17} {:>9} {:>9}",
+        "case",
+        "test",
+        "real changed",
+        "max|d|",
+        "sim changed",
+        "max|d|",
+        "threshold up->fix",
+        "sig same",
+        "max dp"
+    );
+    for case in CASES.iter().filter(|c| c.parity != Parity::Partial) {
+        let run = |strict: bool| {
+            let l = load(case, strict);
+            treewas(l.snps, l.phen, l.tree, &l.opts).unwrap()
+        };
+        let (fx, up) = (run(false), run(true));
+        for (a, b) in fx.tests.iter().zip(&up.tests).skip(1) {
+            let d = |x: &[f64], y: &[f64]| {
+                let mut n = 0;
+                let mut m = 0.0f64;
+                for (&u, &v) in x.iter().zip(y) {
+                    let dd = (u - v).abs();
+                    if dd > 1e-12 {
+                        n += 1;
+                        m = m.max(dd);
+                    }
+                }
+                (n, m)
+            };
+            let (nr, mr) = d(&a.corr_dat, &b.corr_dat);
+            let (ns, ms) = d(&a.corr_sim, &b.corr_sim);
+            let (_, mp) = d(&a.p_vals, &b.p_vals);
+            let sa: Vec<_> = a.sig.as_ref().map(|s| s.names.clone()).unwrap_or_default();
+            let sb: Vec<_> = b.sig.as_ref().map(|s| s.names.clone()).unwrap_or_default();
+            let (mut sa2, mut sb2) = (sa.clone(), sb.clone());
+            sa2.sort();
+            sb2.sort();
+            eprintln!(
+                "{:44} {:12} {:>6}/{:<7} {:>9.4} {:>8}/{:<8} {:>9.4} {:>8.4}->{:<8.4} {:>9} {:>9.4}  (n_sig {} -> {})",
+                case.fixture,
+                a.test.name(),
+                nr,
+                a.corr_dat.len(),
+                mr,
+                ns,
+                a.corr_sim.len(),
+                ms,
+                b.threshold,
+                a.threshold,
+                sa2 == sb2,
+                mp,
+                sb.len(),
+                sa.len()
+            );
+        }
     }
 }

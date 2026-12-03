@@ -433,6 +433,8 @@ run_and_dump <- function(name, variant, inp, args, outdir, verbose = TRUE, slim 
   ctx <- list(name = name, variant = variant, inp = inp, args = args, res = inst$res, cap = cap,
               warnings = inst$warnings, stdout = inst$stdout, slim = slim, secs_plain = plain$seconds, secs_instr = inst$seconds)
   dumped <- dump_pipeline(outdir, ctx)
-  write_json(meta_json(ctx, cmp, dumped), file.path(outdir, "meta.json"))
+  meta <- meta_json(ctx, cmp, dumped)
+  if (length(PATCHES)) meta$patches_applied <- arr(basename(PATCHES))
+  write_json(meta, file.path(outdir, "meta.json"))
   invisible(inst$res)
 }
