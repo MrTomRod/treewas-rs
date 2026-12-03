@@ -13,6 +13,9 @@ phenotypes, and all three tests are supported. Tree building, plots and the simu
 
 * **Status:** functionally complete and validated against the R package (see [Validation](#validation)); version 0.1.0,
   not published to crates.io or PyPI.
+* **How it was written:** the code, tests and documentation in this repository were written largely by an LLM
+  (Claude) under human direction, using the R package as an oracle. Correctness rests on the comparisons described
+  under [Validation](#validation), not on line-by-line human review.
 * **Licence:** GPL-3.0-or-later; see [Licence and attribution](#licence-and-attribution), [`LICENSE`](LICENSE) and
   [`NOTICE`](NOTICE).
 

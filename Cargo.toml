@@ -8,6 +8,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.88"
 authors = ["Thomas Roder"]
+repository = "https://github.com/MrTomRod/treewas-rs"
 
 [workspace.dependencies]
 thiserror = "2"
