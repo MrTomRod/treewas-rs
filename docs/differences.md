@@ -110,6 +110,13 @@ change them is a scientific decision for the user.
   parsimony sets) but ambiguity in the Fitch substitution count. After the fix of item 1 above, a
   node whose set contains `NA` takes the weight of state `1` among the non-missing states; nodes
   with several equally parsimonious states stay fractional (`0.5`).
+- **Pairwise post-hoc q-values are not adjusted across level pairs.** For a categorical phenotype,
+  each `pairwise.*.tsv` table analyses one pair of levels and applies the chosen correction
+  (Bonferroni, `bh`, `by`, ...) only over the loci that were significant in the omnibus test
+  (`m` = number of omnibus-significant loci), separately for each pair and test. Nothing is
+  adjusted across the `K * (K - 1) / 2` pairs, and with a single omnibus-significant locus
+  (`m = 1`) the `q_value` equals the `p_value`. The `q_value` columns therefore do not control the
+  FDR over all pairs; adjust across pairs yourself if you need that.
 
 ## Not ported
 
