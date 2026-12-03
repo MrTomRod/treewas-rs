@@ -46,8 +46,8 @@ upstream.
 
 **Patched versions (pending upstream).** The fixes of [`validation/patches/`](validation/patches/) are also available as
 branches of the maintainer's forks, kept separate from the upstream sources listed above:
-[treeWAS `reference-fixes`](https://github.com/MrTomRod/treeWAS/tree/reference-fixes) (10 commits on upstream `f44fe94`) and
-[phangorn `reference-fixes`](https://github.com/MrTomRod/phangorn/tree/reference-fixes) (4 commits on upstream tag `v2.12.1`).
+[treeWAS `reference-fixes`](https://github.com/MrTomRod/treeWAS/tree/reference-fixes) (11 commits on upstream `f44fe94`; the current series is branch `reference-fixes-v2`) and
+[phangorn `reference-fixes`](https://github.com/MrTomRod/phangorn/tree/reference-fixes) (4 commits on upstream tag `v2.12.1`; the reference applies only 0001 and 0003).
 `validation/patches/` remains the canonical copy used to build the reference image.
 
 **If you use this software, please cite Collins & Didelot (2018):**
@@ -300,15 +300,15 @@ differ from upstream R.
 | 4 | NA pattern of simulated loci wrong (`sapply` matrix) when all loci have the same number k > 1 of NAs | treeWAS 0004 | null distribution in that situation |
 | 5 | Categorical scores: `chisq.test` error on a monomorphic locus aborts the whole run; NaN null scores abort `quantile`/`density` | treeWAS 0005 | runs that fail upstream; no change otherwise |
 | 6 | Categorical phenotypes: contingency columns pair the phenotype in input order with genotypes in tree order; pairwise step silently skipped for non-numeric locus names, or analyses other loci; needs a reconstruction (fails with the terminal test only); leaked row selection | treeWAS 0006 | `G0P*`/`G1P*` columns; pairwise results; terminal-only categorical runs |
-| 7 | ML reconstruction ties broken at random (depends on the RNG state) | treeWAS 0007 + phangorn 0004 | discrete ML runs at tied nodes |
+| 7 | ML reconstruction ties broken at random (depends on the RNG state) | treeWAS 0007 | discrete ML runs at tied nodes |
 | 8 | Numeric phenotypes with more than 2 values are replaced by the dense ranks of their distinct values (a misplaced assignment; the vignette presents ranking as an option) | treeWAS 0008 | continuous and discrete numeric phenotypes: scores 2 and 3, thresholds (about 25 % in the continuous test data set); `--phen-transform rank` gives ranks explicitly |
-| 9 | `phangorn::fitch` on a polytomy resolves it at random (`multi2di`): the substitution count, hence `n.subs` and the null, is not reproducible and can be lower than the exact count | phangorn 0002 | `n.subs`, null distribution for multifurcating trees |
+| 9 | `phangorn::fitch` on a polytomy resolves it at random (`multi2di`): the substitution count, hence `n.subs` and the null, is not reproducible and can be lower than the exact count | treeWAS 0011 | `n.subs`, null distribution for multifurcating trees |
 | 10 | ACCTRAN on multifurcating trees pairs consecutive edge rows as siblings: states from the wrong children, i.e. a non-parsimonious reconstruction | phangorn 0003 | scores 2 and 3 on multifurcating trees |
 | 11 | `ptree` drops to a vector when exactly one edge leads to an internal node (`Not a matrix`) | phangorn 0001 | trees with two internal nodes (runs that fail upstream) |
 
-Item 7 is two patches (the phangorn option and the treeWAS call). Details, reproducers and measured impact:
-[`validation/patches/README.md`](validation/patches/README.md). Items 9-11 are in phangorn, not treeWAS; as of
-2026-12-03 none is fixed upstream (checked against the phangorn GitHub master).
+Details, reproducers and measured impact: [`validation/patches/README.md`](validation/patches/README.md). Items 10 and 11 are
+bugs in phangorn (patched there); items 7 and 9 are handled inside treeWAS (the phangorn behaviour is a design choice, not
+patched in the reference). As of 2026-12-03 none is fixed upstream (checked against the phangorn GitHub master).
 
 ### Deliberate differences in native mode
 
