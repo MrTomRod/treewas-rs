@@ -3,3 +3,13 @@ ref/
 scratch/
 validation/build.log
 Rplots.pdf
+.venv/
+*.so
+*.pyd
+__pycache__/
+*.egg-info/
+dist/
+wheels/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
