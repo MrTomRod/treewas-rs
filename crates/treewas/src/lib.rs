@@ -15,7 +15,7 @@
 //! let snps = read_snp_matrix("snps.tsv", &SnpReadOptions::default())?;
 //! let phen = read_phenotype("phen.tsv", &PhenotypeReadOptions::default())?;
 //! let tree = read_tree("tree.nwk")?;
-//! let result = treewas(snps, phen, tree, &TreeWasOptions { seed: Some(1), ..Default::default() })?;
+//! let result = treewas(snps, phen, tree, &TreeWasOptions { seed: Some(1), mode: Mode::Native, ..Default::default() })?;
 //! println!("{} significant loci", result.combined.len());
 //! # Ok(()) }
 //! ```
@@ -53,8 +53,8 @@ pub mod prelude {
         read_tree,
     };
     pub use crate::pipeline::{
-        By, Correction, PairResult, PairwiseResult, PhenKind, PhenType, TestResult, TreeWasOptions,
-        TreeWasResult, treewas,
+        By, Correction, Mode, PairResult, PairwiseResult, PhenKind, PhenTransform, PhenType,
+        TestResult, TreeWasOptions, TreeWasResult, treewas,
     };
     pub use crate::scores::Test;
     pub use crate::simulate::NSubs;
