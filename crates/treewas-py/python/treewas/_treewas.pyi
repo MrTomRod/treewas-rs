@@ -69,7 +69,7 @@ def simulate_snps(
     mode: str = ...,
     poisson_mean: Optional[float] = ...,
     poly_threshold: float = ...,
-) -> tuple[npt.NDArray[np.uint8], list[str]]: ...
+) -> tuple[npt.NDArray[np.uint8], list[str], int]: ...
 def terminal_score(
     snps: npt.NDArray[Any],
     phen: npt.NDArray[np.float64],

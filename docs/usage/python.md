@@ -105,7 +105,7 @@ Arguments specific to this port:
 | `pairwise` | `bool` (default `True`) | Run post-hoc pairwise tests for categorical phenotypes. |
 | `keep_simulated`, `keep_reconstruction`, `keep_pairwise_null` | `bool` (default `False`) | Also retain simulated matrices, ancestral reconstructions, or pairwise null scores in the result (memory heavy). |
 | `sum_mode` | `"fast"`, `"r80"`, or `None` | Summation mode (defaults to `"fast"` in `native` mode, `"r80"` in R modes). |
-| `threads` | `int` or `None` | Rayon thread count (default: all cores). |
+| `threads` | `int` or `None` | Rayon thread count, at least 1 (default: all cores); `0` raises `TreeWasError`. |
 
 Run `help(treewas.treewas)` in Python for full docstrings.
 
@@ -115,7 +115,7 @@ Lower-level functions are also exported from `treewas`:
 
 - `fitch_n_subs`
 - `reconstruct_snps`, `reconstruct_phenotype`
-- `simulate_snps` (also takes `mode=`, `poisson_mean=`, `poly_threshold=`)
+- `simulate_snps` (also takes `mode=`, `poisson_mean=`, `poly_threshold=`; with `seed=None` it draws a fresh random seed, reported as `result.seed`)
 - `terminal_score`, `simultaneous_score`, `subsequent_score`
 - `read_snps(path, *, transpose=False, delimiter=None, id_column=None)` and
   `read_phen(path, *, column=None, id_column=None, delimiter=None, header=None)` — accept

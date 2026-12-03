@@ -173,6 +173,9 @@ fn records(text: &str, delim: u8) -> Result<Vec<Vec<String>>> {
 #[derive(Clone, Debug, PartialEq)]
 enum Key {
     Num(f64),
+    /// An integer beyond `f64`'s exact range (`|v| > 2^53`), kept exactly
+    /// (64-bit integer Parquet columns).
+    Int(i128),
     Str(String),
 }
 
@@ -194,8 +197,12 @@ impl Key {
         use std::cmp::Ordering::*;
         match (self, other) {
             (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
-            (Key::Num(_), Key::Str(_)) => Less,
-            (Key::Str(_), Key::Num(_)) => Greater,
+            (Key::Int(a), Key::Int(b)) => a.cmp(b),
+            // `Int` magnitudes exceed 2^53, beyond any `Num` that matters here
+            (Key::Num(a), Key::Int(b)) => a.total_cmp(&(*b as f64)),
+            (Key::Int(a), Key::Num(b)) => (*a as f64).total_cmp(b),
+            (Key::Num(_) | Key::Int(_), Key::Str(_)) => Less,
+            (Key::Str(_), Key::Num(_) | Key::Int(_)) => Greater,
             (Key::Str(a), Key::Str(b)) => a.cmp(b),
         }
     }

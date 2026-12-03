@@ -42,7 +42,10 @@ pub(crate) mod program;
 
 pub use continuous::fast_anc;
 pub use fitch::{FitchKernel, Polytomies, fitch_n_subs, n_subs_distribution};
-pub use front::{AsrMethod, AsrOptions, AsrType, PhenReconstruction, reconstruct_phenotype};
+pub use front::{
+    AsrMethod, AsrOptions, AsrType, ML_MAX_STATES, PhenReconstruction, reconstruct_phenotype,
+    reconstruct_phenotype_keep_parsimony_if_ml_impossible,
+};
 pub use ml::{TieBreak, ml_phen_discrete, ml_posteriors, ml_snps, ml_snps_with_ties, ml_tips};
 pub use parsimony::{Acctran, PolytomyMode, acctran_phen, acctran_snps, acctran_snps_opts};
 

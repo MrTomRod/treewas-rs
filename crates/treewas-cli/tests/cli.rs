@@ -700,3 +700,171 @@ fn parquet_inputs_match_tsv_run_identically() {
         );
     }
 }
+
+/// Finding 2: `loci.tsv` must agree with `summary.json` / `significant.tsv`
+/// at native tie boundaries (score within 1e-10 relative of the threshold).
+#[test]
+fn loci_significant_column_follows_the_significant_set_at_ties() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    std::fs::write(
+        d.join("tree.nwk"),
+        "(((a:1,b:1):1,(c:1,d:1):1):1,((e:1,f:1):1,(g:1,h:1):1):1);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("phen.tsv"),
+        "id\tphen\na\t1\nb\t1\nc\t1\nd\t0.5\ne\t0.50000000004\nf\t0\ng\t0\nh\t0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("snps.tsv"),
+        "id\tL1\tL2\na\t1\t0\nb\t1\t1\nc\t1\t0\nd\t0\t1\ne\t1\t0\nf\t0\t1\ng\t0\t0\nh\t0\t1\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("ns.txt"), "1\n").unwrap();
+    let out = d.join("o/");
+    Command::cargo_bin("treewas")
+        .unwrap()
+        .arg("run")
+        .arg("--snps")
+        .arg(d.join("snps.tsv"))
+        .arg("--phen")
+        .arg(d.join("phen.tsv"))
+        .arg("--tree")
+        .arg(d.join("tree.nwk"))
+        .arg("--n-subs")
+        .arg(d.join("ns.txt"))
+        .args([
+            "--n-snps-sim",
+            "200",
+            "--p-value",
+            "0.01",
+            "--seed",
+            "1",
+            "-q",
+        ])
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .success();
+    let s = json(&out.join("summary.json"));
+    let loci = std::fs::read_to_string(out.join("loci.tsv")).unwrap();
+    let mut lines = loci.lines();
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
+    for t in ["terminal", "simultaneous", "subsequent"] {
+        let col = head
+            .iter()
+            .position(|h| *h == format!("{t}.significant"))
+            .unwrap();
+        let mut from_loci: Vec<String> = rows
+            .iter()
+            .filter(|r| r[col] == "1")
+            .map(|r| r[0].to_string())
+            .collect();
+        let mut from_summary: Vec<String> = s["tests"][t]["significant_loci"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        from_loci.sort();
+        from_summary.sort();
+        assert_eq!(from_loci, from_summary, "{t}");
+    }
+}
+
+/// Finding 3: in a numeric phenotype `1` and `1.0` (and `0` / `-0`) are the
+/// same level, as in R.
+#[test]
+fn numeric_spellings_are_one_categorical_level() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = datasets().join("categorical");
+    // numeric labels for the levels of the `categorical` dataset
+    let labels = [
+        ("alpha", "1"),
+        ("beta", "2"),
+        ("gamma", "3"),
+        ("delta", "4"),
+    ];
+    let mut phen = std::fs::read_to_string(d.join("phen.tsv")).unwrap();
+    for (from, to) in labels {
+        phen = phen.replace(from, to);
+    }
+    let canonical = tmp.path().join("phen0.tsv");
+    std::fs::write(&canonical, &phen).unwrap();
+    let respelled: String = phen
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let (id, v) = l.split_once('\t').unwrap();
+            let v = match (i % 2, v) {
+                (1, "2") => "2.0",
+                (1, "3") => "3.00",
+                (_, "1") => "1.0",
+                (_, "4") => "4e0",
+                (_, v) => v,
+            };
+            format!("{id}\t{v}\n")
+        })
+        .collect();
+    let phen_path = tmp.path().join("phen.tsv");
+    std::fs::write(&phen_path, respelled).unwrap();
+    let run = |phen: &Path, out: &Path| {
+        Command::cargo_bin("treewas")
+            .unwrap()
+            .arg("run")
+            .arg("--snps")
+            .arg(d.join("snps.tsv"))
+            .arg("--phen")
+            .arg(phen)
+            .arg("--tree")
+            .arg(d.join("tree.nwk"))
+            .arg("--out")
+            .arg(out)
+            .args(["--seed", "1", "-q", "--phen-type", "categorical"])
+            .assert()
+            .success();
+    };
+    let (a, b) = (tmp.path().join("a/"), tmp.path().join("b/"));
+    run(&canonical, &a);
+    run(&phen_path, &b);
+    let (sa, sb) = (json(&a.join("summary.json")), json(&b.join("summary.json")));
+    assert_eq!(sa["pairwise"], sb["pairwise"]);
+    assert_eq!(sa["pairwise"].as_array().unwrap().len(), 6);
+    for f in ["significant.tsv", "loci.tsv"] {
+        assert_eq!(
+            std::fs::read_to_string(a.join(f)).unwrap(),
+            std::fs::read_to_string(b.join(f)).unwrap(),
+            "{f}"
+        );
+    }
+}
+
+/// Finding 5: `tree.nwk` ends with a single `;`.
+#[test]
+fn tree_nwk_has_a_single_semicolon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("o/");
+    cmd("small_binary", &out).assert().success();
+    let t = std::fs::read_to_string(out.join("tree.nwk")).unwrap();
+    assert!(t.trim_end().ends_with(';') && !t.contains(";;"), "{t}");
+}
+
+/// Finding 9: `--threads 0` is a usage error (it used to mean "all cores"
+/// while `summary.json` said 0).
+#[test]
+fn zero_threads_is_a_usage_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    cmd("small_binary", &tmp.path().join("o/"))
+        .args(["--threads", "0"])
+        .assert()
+        .code(2);
+    let out = tmp.path().join("p/");
+    cmd("small_binary", &out)
+        .args(["--threads", "2"])
+        .assert()
+        .success();
+    assert_eq!(json(&out.join("summary.json"))["settings"]["threads"], 2);
+}

@@ -354,6 +354,17 @@ pub(crate) fn random_seed() -> i32 {
     (h as u32 & 0x7fff_ffff) as i32
 }
 
+/// A fresh seed for runs that were not given one: any `u64` for
+/// [`Mode::Native`](crate::pipeline::Mode::Native), a non-negative `i32` for
+/// the R modes (`r_mode`).  Not reproducible by design; callers report it.
+pub fn draw_seed(r_mode: bool) -> u64 {
+    if r_mode {
+        random_seed() as u64
+    } else {
+        ((random_seed() as u64) << 32) | random_seed() as u64
+    }
+}
+
 /// Per-plan sampler for the edges of a locus.
 struct EdgeSampler {
     /// Normalised, descending-sorted probabilities and permutation

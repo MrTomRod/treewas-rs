@@ -205,7 +205,7 @@ fn result_dict<'py>(py: Python<'py>, r: TreeWasResult) -> PyResult<Bound<'py, Py
             PhenType::Categorical => "categorical",
         }),
     )?;
-    out.set_item("tree", format!("{};", treewas::newick::to_newick(&r.tree)))?;
+    out.set_item("tree", treewas::newick::to_newick(&r.tree))?;
     out.set_item("sample_names", s_list(py, r.snps.row_names())?)?;
     out.set_item("locus_names", s_list(py, r.snps.col_names())?)?;
     out.set_item("phen", arr1(py, r.phen.clone()))?;

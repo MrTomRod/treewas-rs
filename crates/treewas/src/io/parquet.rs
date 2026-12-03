@@ -291,6 +291,11 @@ fn extract_dict_ids(
             let idx: usize = keys.value(i).try_into().map_err(|_| {
                 Error::InvalidData(format!("invalid dictionary index in {what} id column"))
             })?;
+            if idx >= vals.len() {
+                return Err(Error::InvalidData(format!(
+                    "dictionary index {idx} out of range in {what} id column"
+                )));
+            }
             if vals.is_null(idx) {
                 return Err(Error::InvalidData(format!(
                     "missing (null) {what} id at row {}",
@@ -420,6 +425,17 @@ impl ColKeys {
         )))
     }
 
+    /// Integer genotype, compared exactly: values `f64` represents exactly
+    /// take the float path, larger ones are kept as [`Key::Int`].
+    #[inline]
+    fn code_int(&mut self, v: i128) -> Result<u8> {
+        if v.unsigned_abs() <= 1u128 << 53 {
+            self.code_num(v as f64)
+        } else {
+            self.code_key(Key::Int(v))
+        }
+    }
+
     #[inline]
     fn code_str(&mut self, tok: &str) -> Result<u8> {
         let tok = tok.trim();
@@ -476,7 +492,7 @@ fn resolve_global_keys(col_keys: &[ColKeys]) -> Result<Vec<Option<[u8; 2]>>> {
 trait IntGenotype: Copy + PartialEq {
     const ZERO: Self;
     const ONE: Self;
-    fn to_f64(self) -> f64;
+    fn to_i128(self) -> i128;
 }
 
 macro_rules! impl_int_geno {
@@ -485,7 +501,7 @@ macro_rules! impl_int_geno {
             const ZERO: Self = 0;
             const ONE: Self = 1;
             #[inline]
-            fn to_f64(self) -> f64 { self as f64 }
+            fn to_i128(self) -> i128 { self as i128 }
         }
     )*};
 }
@@ -609,7 +625,7 @@ where
                 dst[i] = if arr.is_null(i) {
                     NA
                 } else {
-                    keys.code_num(vals[i].to_f64())?
+                    keys.code_int(vals[i].to_i128())?
                 };
             }
         }
@@ -619,7 +635,7 @@ where
         *d = if arr.is_null(i) {
             NA
         } else {
-            keys.code_num(vals[i].to_f64())?
+            keys.code_int(vals[i].to_i128())?
         };
     }
     Ok(())
@@ -732,6 +748,11 @@ fn decode_dict_genotype(
                     "invalid dictionary index in genotype column '{col_name}'"
                 ))
             })?;
+            if idx >= cache.len() {
+                return Err(Error::InvalidData(format!(
+                    "dictionary index {idx} out of range in genotype column '{col_name}'"
+                )));
+            }
             if let Some(c) = cache[idx] {
                 *d = c;
             } else {
@@ -782,14 +803,14 @@ fn decode_scalar_genotype(
         } else {
             0.0
         }),
-        DataType::Int8 => keys.code_num(vals.as_primitive::<Int8Type>().value(idx) as f64),
-        DataType::Int16 => keys.code_num(vals.as_primitive::<Int16Type>().value(idx) as f64),
-        DataType::Int32 => keys.code_num(vals.as_primitive::<Int32Type>().value(idx) as f64),
-        DataType::Int64 => keys.code_num(vals.as_primitive::<Int64Type>().value(idx) as f64),
-        DataType::UInt8 => keys.code_num(vals.as_primitive::<UInt8Type>().value(idx) as f64),
-        DataType::UInt16 => keys.code_num(vals.as_primitive::<UInt16Type>().value(idx) as f64),
-        DataType::UInt32 => keys.code_num(vals.as_primitive::<UInt32Type>().value(idx) as f64),
-        DataType::UInt64 => keys.code_num(vals.as_primitive::<UInt64Type>().value(idx) as f64),
+        DataType::Int8 => keys.code_int(vals.as_primitive::<Int8Type>().value(idx) as i128),
+        DataType::Int16 => keys.code_int(vals.as_primitive::<Int16Type>().value(idx) as i128),
+        DataType::Int32 => keys.code_int(vals.as_primitive::<Int32Type>().value(idx) as i128),
+        DataType::Int64 => keys.code_int(vals.as_primitive::<Int64Type>().value(idx) as i128),
+        DataType::UInt8 => keys.code_int(vals.as_primitive::<UInt8Type>().value(idx) as i128),
+        DataType::UInt16 => keys.code_int(vals.as_primitive::<UInt16Type>().value(idx) as i128),
+        DataType::UInt32 => keys.code_int(vals.as_primitive::<UInt32Type>().value(idx) as i128),
+        DataType::UInt64 => keys.code_int(vals.as_primitive::<UInt64Type>().value(idx) as i128),
         DataType::Float32 => {
             let v = vals.as_primitive::<Float32Type>().value(idx) as f64;
             if v.is_nan() { Ok(NA) } else { keys.code_num(v) }
@@ -886,7 +907,7 @@ unsafe impl Sync for DisjointMatrixWriter {}
 
 impl DisjointMatrixWriter {
     fn new(buf: &mut [u8], n_rows: usize, stride: usize) -> Self {
-        debug_assert_eq!(buf.len(), n_rows * stride);
+        assert_eq!(buf.len(), n_rows * stride, "matrix buffer size mismatch");
         Self {
             ptr: buf.as_mut_ptr(),
             n_rows,
@@ -901,8 +922,12 @@ impl DisjointMatrixWriter {
     /// `col_start..col_start + src.len()` across all concurrent writers.
     #[inline]
     unsafe fn write_strip(&self, row: usize, col_start: usize, src: &[u8]) {
-        debug_assert!(row < self.n_rows);
-        debug_assert!(col_start + src.len() <= self.stride);
+        // checked in release builds too: one comparison pair per strip copy
+        assert!(row < self.n_rows, "strip row out of range");
+        assert!(
+            col_start + src.len() <= self.stride,
+            "strip columns out of range"
+        );
         let offset = row * self.stride + col_start;
         // SAFETY: `offset + src.len() <= n_rows * stride == buf.len()` and the
         // caller guarantees disjoint column ownership.
@@ -1344,7 +1369,11 @@ fn extract_dict_numeric_phen(
                         "invalid dictionary index in phenotype column '{col_name}'"
                     ))
                 })?;
-                out.push(dict_vals[idx]);
+                out.push(*dict_vals.get(idx).ok_or_else(|| {
+                    Error::InvalidData(format!(
+                        "dictionary index {idx} out of range in phenotype column '{col_name}'"
+                    ))
+                })?);
             }
         }
         Ok(())
@@ -1434,7 +1463,16 @@ fn extract_dict_string_phen(
                         "invalid dictionary index in phenotype column '{col_name}'"
                     ))
                 })?;
-                out.push(dict_vals[idx].clone());
+                out.push(
+                    dict_vals
+                        .get(idx)
+                        .ok_or_else(|| {
+                            Error::InvalidData(format!(
+                                "dictionary index {idx} out of range in phenotype column '{col_name}'"
+                            ))
+                        })?
+                        .clone(),
+                );
             }
         }
         Ok(())
@@ -1642,6 +1680,51 @@ mod tests {
         assert_eq!(m.col_names(), &["L1", "L2"]);
         assert_eq!(m.col(0), &[1, 0, 1]);
         assert_eq!(m.col(1), &[0, NA, 1]);
+    }
+
+    /// Finding 10: 64-bit integer genotypes are compared exactly (no `f64`
+    /// round trip): `2^53` and `2^53 + 1` are two distinct values.
+    #[test]
+    fn large_int64_and_uint64_genotypes_compare_exactly() {
+        let dir = TempDir::new("bigint");
+        let big = 1i64 << 53;
+        let one_col = |name: &str, dt: DataType, col: ArrayRef| {
+            let path = dir.0.join(format!("{name}.parquet"));
+            let schema = Arc::new(Schema::new(vec![
+                Field::new("id", DataType::Utf8, false),
+                Field::new("g", dt, true),
+            ]));
+            let ids = Arc::new(StringArray::from(vec!["a", "b", "c"])) as ArrayRef;
+            let batch = RecordBatch::try_new(schema, vec![ids, col]).unwrap();
+            write_parquet(&path, &batch, None);
+            read_snp_matrix(&path, &SnpReadOptions::default())
+        };
+        let m = one_col(
+            "i",
+            DataType::Int64,
+            Arc::new(Int64Array::from(vec![big, big + 1, big])),
+        )
+        .unwrap();
+        assert_eq!(m.col(0), &[0, 1, 0]);
+        let m = one_col(
+            "u",
+            DataType::UInt64,
+            Arc::new(UInt64Array::from(vec![
+                u64::MAX,
+                u64::MAX - 1,
+                u64::MAX - 1,
+            ])),
+        )
+        .unwrap();
+        assert_eq!(m.col(0), &[1, 0, 0]);
+        // three distinct values stay an error
+        let e = one_col(
+            "three",
+            DataType::Int64,
+            Arc::new(Int64Array::from(vec![big, big + 1, big + 2])),
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("more than two"), "{e}");
     }
 
     #[test]
