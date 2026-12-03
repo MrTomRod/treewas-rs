@@ -43,6 +43,17 @@ res["terminal"].corr_sim     # null scores (numpy array)
 res.combined                 # names of the significant loci
 ```
 
+Options mirror the CLI and R's `treeWAS()` arguments (snake_case). Two that are specific to this port:
+
+| argument | values | meaning |
+|---|---|---|
+| `mode` | `"native"` (default), `"reference-r"`, `"upstream-r"` | `native`: same method as R, Rust random generator (any non-negative integer `seed`, results independent of `threads`), Monte-Carlo p-values. `reference-r`: bit-reproducible against treeWAS + phangorn with the patches in `validation/patches` (32-bit `seed`). `upstream-r`: additionally replays the bugs of the unpatched package. See the top-level README, section "Modes". |
+| `phen_transform` | `"none"` (default), `"rank"` | `"rank"` replaces a numeric phenotype by its average ranks (the vignette's `phen.cont.rank`); upstream R always used dense ranks for numeric phenotypes with more than two values, which only `mode="upstream-r"` still does. |
+
+```python
+res = treewas.treewas(snps, phen, "tree.nwk", seed=1, mode="reference-r", phen_transform="none")
+```
+
 Plain numpy input needs the individuals' names:
 
 ```python
@@ -58,6 +69,6 @@ The GIL is released during the computation; `threads=` sets the rayon thread
 count.
 
 Building blocks: `fitch_n_subs`, `reconstruct_snps`, `reconstruct_phenotype`,
-`simulate_snps`, `terminal_score`, `simultaneous_score`, `subsequent_score`,
+`simulate_snps` (also takes `mode=`), `terminal_score`, `simultaneous_score`, `subsequent_score`,
 `read_snps`, `read_phen`. See the docstrings (`help(treewas.treewas)`) for all
 options; they mirror R's `treeWAS()` arguments with snake_case names.
