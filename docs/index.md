@@ -13,7 +13,7 @@ categorical phenotypes, and all three tests are supported. Tree building, plots 
 of associated data are not (see [Not ported](differences.md#not-ported)).
 
 - **Status:** functionally complete and validated against the R package (see
-  [Validation](validation.md)); version 1.1.0, not published to crates.io or PyPI.
+  [Validation](validation.md)); version 1.1.1, not published to crates.io or PyPI.
 - **How it was written:** the code, tests and documentation in this repository were written largely
   by an LLM (Claude) under human direction, using the R package as an oracle. Correctness rests on
   the comparisons described under [Validation](validation.md), not on line-by-line human review.
@@ -51,5 +51,5 @@ The upstream wiki describes the unpatched R package; where it differs from this 
   [Python](usage/python.md) and [Rust library](usage/rust.md).
 - [Modes](modes.md), [Differences from R treeWAS](differences.md), [Validation](validation.md) and
   [Performance](performance.md).
-- [Versions & roadmap](v1.0.0.md) for 1.x release notes (latest: 1.1.0) and what is planned for 2.0.0.
+- [Versions & roadmap](v1.0.0.md) for 1.x release notes (latest: 1.1.1) and what is planned for 2.0.0.
 - [Citing & attribution](project/citing.md) for citation details and upstream credits.

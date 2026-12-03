@@ -2,7 +2,7 @@
 
 !!! warning "Planned removal of R modes in 2.0.0"
     The `reference-r` and `upstream-r` modes are planned to be dropped in version 2.0.0, leaving
-    only the `native` implementation. The 1.x releases (latest: `v1.1.0`) remain available for
+    only the `native` implementation. The 1.x releases (latest: `v1.1.1`) remain available for
     R-reproducible runs. See [Versions & roadmap](v1.0.0.md) for details.
 
 The computation is one pipeline in which a few components can be swapped. The option `--mode`
