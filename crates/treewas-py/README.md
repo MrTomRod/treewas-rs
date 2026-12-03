@@ -1,7 +1,7 @@
 # treewas (Python)
 
 Python bindings for the Rust port of **treeWAS** (Collins & Didelot 2018),
-a phylogenetic GWAS method for microbial genomes. Licence: GPL-2.0-or-later.
+a phylogenetic GWAS method for microbial genomes. Licence: GPL-3.0-or-later (a derivative work of treeWAS by Caitlin Collins and Xavier Didelot; see `NOTICE`; not affiliated with or endorsed by the treeWAS authors; please cite Collins & Didelot 2018, doi:10.1371/journal.pcbi.1005958).
 
 The package is `treewas` (import name `treewas`); the compiled module is
 `treewas._treewas`, wrapped by a small pure-Python layer (input

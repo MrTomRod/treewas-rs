@@ -5,8 +5,7 @@ members = ["crates/treewas", "crates/treewas-cli", "crates/treewas-py"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "GPL-2.0-or-later"
-repository = "https://github.com/thomasroder/treewas-rs"
+license = "GPL-3.0-or-later"
 rust-version = "1.88"
 authors = ["Thomas Roder"]
 

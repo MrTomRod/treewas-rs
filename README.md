@@ -13,20 +13,67 @@ phenotypes, and all three tests are supported. Tree building, plots and the simu
 
 * **Status:** functionally complete and validated against the R package (see [Validation](#validation)); version 0.1.0,
   not published to crates.io or PyPI.
-* **Licence:** GPL-2.0-or-later, as the R package it is derived from.
-* **Reference:** Collins C, Didelot X (2018). A phylogenetic method to perform genome-wide association studies in microbes
-  that accounts for population structure and recombination. *PLoS Computational Biology* 14(2): e1005958,
-  [doi:10.1371/journal.pcbi.1005958](https://doi.org/10.1371/journal.pcbi.1005958). Original code:
-  <https://github.com/caitiecollins/treeWAS>.
+* **Licence:** GPL-3.0-or-later; see [Licence and attribution](#licence-and-attribution), [`LICENSE`](LICENSE) and
+  [`NOTICE`](NOTICE).
+
+## Attribution and citation
+
+**treewas-rs is a derivative work: a port to Rust of the R package treeWAS.** The method and the original implementation
+are by **Caitlin Collins** and **Xavier Didelot**:
+
+* Collins C, Didelot X (2018). A phylogenetic method to perform genome-wide association studies in microbes that accounts
+  for population structure and recombination. *PLoS Computational Biology* 14(2): e1005958.
+  [doi:10.1371/journal.pcbi.1005958](https://doi.org/10.1371/journal.pcbi.1005958)
+* Original R package (Copyright (C) 2017 Caitlin Collins; GPL): <https://github.com/caitiecollins/treeWAS>
+  (this repository is validated against commit `f44fe94`, vendored as the submodule `vendor/treeWAS`).
+* Collins C (2019). *A phylogenetic method to perform genome-wide association studies in microbes.* PhD thesis, Imperial
+  College London. [doi:10.25560/80091](https://doi.org/10.25560/80091)
+  (<http://spiral.imperial.ac.uk/handle/10044/1/80091>).
+
+Algorithms were also ported from **phangorn** (Klaus Schliep et al.), **ape** (Emmanuel Paradis et al.), **phytools**
+(Liam J. Revell) and from the sources of **R** itself (R Core Team): see [`NOTICE`](NOTICE) for authors and licences. Their
+sources, at the exact versions the port was validated against, are vendored as pristine git submodules in `vendor/`
+(see [`validation/README.md`](validation/README.md) for the pinned commits). Originals:
+[phangorn](https://github.com/KlausVigo/phangorn) (the submodule is the read-only CRAN mirror of release 2.12.1),
+[ape](https://github.com/emmanuelparadis/ape), [phytools](https://github.com/liamrevell/phytools),
+[R](https://www.r-project.org/) (git mirror of the sources: <https://github.com/wch/r-source>).
+
+This project was inspired by an earlier Python implementation, **treeWASpy** by Fabian Gribi
+(<https://github.com/fgribi/treeWASpy>); no code was taken from it.
+
+Fixes to upstream behaviour are maintained as patches in [`validation/patches/`](validation/patches/) and are being offered
+upstream.
+
+**If you use this software, please cite Collins & Didelot (2018):**
+
+```bibtex
+@article{collins_phylogenetic_2018,
+  title   = {A phylogenetic method to perform genome-wide association studies in microbes that accounts for population structure and recombination},
+  author  = {Collins, Caitlin and Didelot, Xavier},
+  journal = {PLOS Computational Biology},
+  volume  = {14},
+  number  = {2},
+  pages   = {e1005958},
+  year    = {2018},
+  month   = feb,
+  issn    = {1553-7358},
+  doi     = {10.1371/journal.pcbi.1005958},
+}
+```
+
+**This project is not affiliated with, sponsored by, or endorsed by the authors of treeWAS.** It comes with no warranty (see
+the GNU General Public License, sections 15 and 16, in [`LICENSE`](LICENSE)); differences from the original behaviour are
+documented under [Differences from upstream R treeWAS](#differences-from-upstream-r-treewas).
 
 ## Contents
 
-1. [Install](#install) 2. [Quick start (CLI)](#quick-start-cli) 3. [Python](#python-quick-start) 4. [Method](#the-method-in-brief)
+0. [Attribution and citation](#attribution-and-citation) 1. [Install](#install) 2. [Quick start (CLI)](#quick-start-cli) 3. [Python](#python-quick-start) 4. [Method](#the-method-in-brief)
 5. [Modes](#modes) 6. [Differences from upstream R](#differences-from-upstream-r-treewas)
 7. [Validation](#validation) 8. [Performance](#performance) 9. [Layout and development](#repository-layout)
 
 ## Install
 
+Clone with `git clone --recurse-submodules --shallow-submodules` (the submodules under `vendor/` are only needed for validation).
 Needs a Rust toolchain (edition 2024, Rust >= 1.88).
 
 ```sh
@@ -343,7 +390,7 @@ and 0.40 / 1.00 / 2.75: the disagreement of `native` with R is the same as the d
 itself (many of these random data sets have only a handful of loci and ties in the null).
 
 **Rebuild and rerun.** Everything is described in [`validation/README.md`](validation/README.md): building the images
-(`podman build ...`, needs the upstream sources in the untracked `ref/` directory), regenerating the fixtures, and running
+(`podman build ...`; the upstream treeWAS sources come with the `vendor/treeWAS` submodule, so clone with `--recurse-submodules`), regenerating the fixtures, and running
 the differential test (`validation/differential_test.sh 280`, needs podman, both images, python3 and the release binary).
 
 ### Known limitations
@@ -396,7 +443,8 @@ crates/treewas/        library crate `treewas`
 crates/treewas-cli/    binary `treewas` (clap)
 crates/treewas-py/     Python bindings (PyO3; maturin; pure-Python layer in python/treewas)
 validation/            container files, R fixture generators, datasets, patches, differential test; README.md, FIXTURES.md
-ref/, scratch/         untracked: R sources of treeWAS/ape/phangorn/phytools; working files
+vendor/                git submodules: pristine upstream treeWAS, phangorn, ape, phytools, R at pinned versions
+ref/, scratch/         untracked: papers/theses (PDF) and working files
 ```
 
 ## Development
@@ -412,3 +460,11 @@ cd crates/treewas-py && uv run pytest         # Python tests (after `uv run matu
 Two ignored tests are benchmarks (`cargo test --release -p treewas --test simulate_bench -- --ignored --nocapture`).
 Fixtures and containers: [`validation/README.md`](validation/README.md), format and a list of R quirks:
 [`validation/FIXTURES.md`](validation/FIXTURES.md).
+
+## Licence and attribution
+
+treewas-rs is free software under the **GNU General Public License, version 3 or (at your option) any later version**
+(SPDX `GPL-3.0-or-later`); the full text is in [`LICENSE`](LICENSE). It is a modified, ported work derived from treeWAS
+(Copyright (C) 2017 Caitlin Collins, with Xavier Didelot; GPL >= 2 upstream) and incorporates algorithms ported from
+phangorn, ape, phytools and R itself; ported and modified in 2026 by the treewas-rs authors. [`NOTICE`](NOTICE) lists the
+upstream works, copyright holders and licences. Not affiliated with or endorsed by the authors of treeWAS. The submodules in `vendor/` keep their own licences.

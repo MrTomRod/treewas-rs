@@ -4,9 +4,10 @@ description = "Rust port of the treeWAS phylogenetic microbial GWAS algorithm (C
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+# the golden fixtures (about 26 MB) are only in the git repository, not in the packaged crate
+exclude = ["tests/fixtures/"]
 
 [dependencies]
 thiserror.workspace = true

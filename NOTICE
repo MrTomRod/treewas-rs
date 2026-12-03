@@ -1,0 +1,88 @@
+treewas-rs
+Copyright (C) 2026 the treewas-rs authors
+
+This program is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the file LICENSE (GNU GPL v3) for details, in particular
+sections 15 and 16 (disclaimer of warranty, limitation of liability).
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+
+Derivative work -- prominent notice of modification (GPLv3 section 5(a))
+-----------------------------------------------------------------------
+treewas-rs is a derivative work: a port to Rust, with a command line tool and Python
+bindings, of the R package treeWAS.
+
+  treeWAS -- phylogenetic genome-wide association studies in microbes
+  Copyright (C) 2017 Caitlin Collins (with Xavier Didelot)
+  Authors: Caitlin Collins, Xavier Didelot
+  Licence upstream: "GPL (>= 2)" (DESCRIPTION); LICENSE.txt grants GPL version 3 or,
+  at your option, any later version.
+  Source: https://github.com/caitiecollins/treeWAS, commit
+  f44fe94e394d955e5b68c3e68b4a82c5b105f1c5 (vendored as git submodule vendor/treeWAS)
+  Paper: Collins C, Didelot X (2018) PLOS Comput Biol 14(2): e1005958,
+  https://doi.org/10.1371/journal.pcbi.1005958
+
+The code was ported and modified in 2026 by the treewas-rs authors. It is not the
+original R code: the algorithms were reimplemented in Rust, behaviour known to be
+faulty in the R package was corrected (see README.md, "Differences from upstream R
+treeWAS", and validation/patches/), and a native mode with different random number
+streams was added.
+
+This project is not affiliated with, sponsored by, or endorsed by the authors of
+treeWAS.
+
+Algorithms also ported from other R packages and from R itself
+---------------------------------------------------------------
+Licences as stated in each package's DESCRIPTION file (versions used as reference):
+
+  phangorn 2.12.1   Klaus Schliep, Emmanuel Paradis and others   GPL (>= 2)
+                    (Fitch and ancestral-state parsimony, maximum-likelihood
+                    ancestral reconstruction, midpoint rooting)
+  ape 5.8-1         Emmanuel Paradis, Simon Blomberg, Ben Bolker, Joseph Brown and
+                    others                                         GPL-2 | GPL-3
+                    (phylo object conventions, reorder, drop.tip, Newick handling)
+  phytools 2.5-2    Liam J. Revell                                 GPL (>= 2)
+                    (fastAnc, continuous-trait reconstruction)
+  R 4.5.2           R Core Team and contributors                   GPL-2 | GPL-3
+                    (Mersenne Twister and sample() RNG, rpois/qnorm/norm_rand,
+                    sort/unique/quantile/ecdf/chisq.test semantics)
+
+All of these licences permit redistribution under GPL-3.0-or-later (GPL-2-only is not
+involved: each is GPL >= 2 or GPL-2 | GPL-3).
+
+validation/patches/ contains patches to treeWAS (GPL >= 2) and to phangorn 2.12.1
+(GPL >= 2). They are modifications of those packages and remain under their licences,
+which are compatible with this project's licence; they are applied only inside the
+validation containers.
+
+Data and fixtures
+-----------------
+The "example" dataset (validation/datasets/example) and the test fixtures under
+crates/treewas/tests/fixtures/ are derived from the data bundled with the treeWAS
+package (vendor/treeWAS/data) and from the output of treeWAS, phangorn, ape and
+phytools run on that and on synthetic data. They are distributed under the same
+licence as the packages they derive from (see above).
+
+Other third-party material
+--------------------------
+The git submodules under vendor/ are pristine, unmodified upstream sources, kept for
+validation and as the reference the port was written against; each keeps its own
+licence and copyright notices (pinned commits: validation/README.md):
+  vendor/treeWAS     treeWAS (GPL >= 2), https://github.com/caitiecollins/treeWAS
+  vendor/phangorn    phangorn 2.12.1 (GPL >= 2), CRAN mirror of https://github.com/KlausVigo/phangorn
+  vendor/ape         ape 5.8-1 (GPL-2 | GPL-3), https://github.com/emmanuelparadis/ape
+  vendor/phytools    phytools 2.5-2 (GPL >= 2), https://github.com/liamrevell/phytools
+  vendor/R           R 4.5.2 sources (GPL-2 | GPL-3), https://github.com/wch/r-source
+
+The Python implementation treeWASpy by Fabian Gribi (https://github.com/fgribi/treeWASpy)
+inspired this project; no code was taken from it.
+
+Fixes to the behaviour of the upstream packages are maintained as patches in
+validation/patches/ and are being offered upstream.
+
+Rust and Python dependencies keep their own licences (see Cargo.lock and uv.lock).
