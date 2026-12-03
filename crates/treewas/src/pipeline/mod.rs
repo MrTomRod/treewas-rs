@@ -80,7 +80,7 @@ use crate::rstats::SumMode;
 use crate::scores::{Edges, ScoreContext, ScoreOptions, Test};
 use crate::significance::{
     BinaryCounts, NanPolicy, PValueKind, SigExtra, SigOptions, SigTable, binary_counts,
-    categorical_counts, get_sig_snps,
+    categorical_counts, get_sig_snps, mc_resolution_warning,
 };
 use crate::simulate::{NSubs, NullSimulation, SimOptions};
 use crate::tree::{Order, Tree};
@@ -315,6 +315,9 @@ pub struct TestResult {
     pub corr_sim: Vec<f64>,
     /// `p.vals` of every locus.
     pub p_vals: Vec<f64>,
+    /// Adjusted q-values of every locus (`Some` for [`Correction::Bh`] and
+    /// [`Correction::By`], `None` otherwise).
+    pub q_vals: Option<Vec<f64>>,
     /// `sig.thresh`.
     pub threshold: f64,
     /// `min.p.value`.
@@ -415,6 +418,9 @@ pub struct CombinedTable {
     pub score: Vec<Vec<f64>>,
     /// p-values per test (same convention).
     pub p_value: Vec<Vec<f64>>,
+    /// Adjusted q-values per test (`Some` for [`Correction::Bh`] and
+    /// [`Correction::By`], same convention).
+    pub q_value: Option<Vec<Vec<f64>>>,
     /// `G1P1/G0P0/G1P0/G0P1` for binary phenotypes.
     pub counts: Option<Vec<BinaryCounts>>,
 }
@@ -436,12 +442,17 @@ impl TreeWasResult {
             .collect();
         let mut score = vec![vec![f64::NAN; loci.len()]; self.tests.len()];
         let mut p_value = score.clone();
+        let has_q = self.tests.iter().any(|t| t.q_vals.is_some());
+        let mut q_value = has_q.then(|| vec![vec![f64::NAN; loci.len()]; self.tests.len()]);
         for (ti, t) in self.tests.iter().enumerate() {
             if let Some(s) = &t.sig {
                 for (k, &l) in s.locus.iter().enumerate() {
                     if let Some(row) = loci.iter().position(|&x| x + 1 == l) {
                         score[ti][row] = s.score[k];
                         p_value[ti][row] = s.p_value[k];
+                        if let (Some(qv), Some(sq)) = (q_value.as_mut(), s.q_value.as_ref()) {
+                            qv[ti][row] = sq[k];
+                        }
                     }
                 }
             }
@@ -456,6 +467,7 @@ impl TreeWasResult {
             locus: loci.iter().map(|&j| j + 1).collect(),
             score,
             p_value,
+            q_value,
             counts,
         })
     }
@@ -887,8 +899,23 @@ fn treewas_impl(
             })
             .collect()
     };
+    if opts.mode.is_r() && opts.p_value_correct.is_step_up_fdr() {
+        notices.push(format!(
+            "p_value_correct = '{}' is a treewas-rs extension (not an R treeWAS option); \
+             applying step-up FDR to the R-mode (1 - ecdf) p-values.",
+            opts.p_value_correct.as_str()
+        ));
+    }
+    if opts.p_value_correct.is_step_up_fdr() && opts.p_value_by == By::Density {
+        notices.push(format!(
+            "p_value_by = 'density' is ignored for p_value_correct = '{}' \
+             (significance is determined directly from the per-locus p-values).",
+            opts.p_value_correct.as_str()
+        ));
+    }
     let names: Vec<String> = prep.snps.col_names().to_vec();
     let mut results: Vec<TestResult> = Vec::new();
+    let mut mc_warnings: Vec<(&'static str, String)> = Vec::new();
     for (ti, &t) in tests.iter().enumerate() {
         let corr_dat = real.scores[ti].clone();
         let corr_sim = nulls.scores[ti].clone();
@@ -913,16 +940,42 @@ fn treewas_impl(
                 r.n_nan_sim
             ));
         }
+        let n_null = corr_sim.len() - r.n_nan_sim;
+        let m_hyp = if sig_opts.correction.is_step_up_fdr() {
+            (corr_dat.len() - r.n_nan_dat) * sig_opts.n_tests.max(1)
+        } else {
+            corr_dat.len() * sig_opts.n_tests.max(1)
+        };
+        if let Some(w) = mc_resolution_warning(
+            sig_opts.correction,
+            sig_opts.pvalue,
+            sig_opts.p_value,
+            m_hyp,
+            n_null,
+        ) {
+            mc_warnings.push((t.name(), w));
+        }
         results.push(TestResult {
             test: t,
             corr_dat,
             corr_sim,
             p_vals: r.p_vals,
+            q_vals: r.q_vals,
             threshold: r.threshold,
             min_p: r.min_p,
             n_nan_sim: r.n_nan_sim,
             sig: table,
         });
+    }
+    if !mc_warnings.is_empty() {
+        let first = &mc_warnings[0].1;
+        if mc_warnings.len() == tests.len() && mc_warnings.iter().all(|(_, w)| w == first) {
+            warnings.push(first.clone());
+        } else {
+            for (name, w) in mc_warnings {
+                warnings.push(format!("{name}: {w}"));
+            }
+        }
     }
     let mut combined: Vec<String> = results
         .iter()

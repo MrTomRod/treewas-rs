@@ -375,3 +375,298 @@ fn ties_keep_locus_order() {
     .unwrap();
     assert_eq!(r.sig_indices, vec![1, 2, 4, 3, 0]);
 }
+
+/// Helper: assert that `|score| > threshold` reproduces the exact `{q <= level}`
+/// and `sig_indices` sets, and that `threshold` is finite.
+fn assert_threshold_equiv(dat: &[f64], r: &SigResult, level: f64) {
+    assert!(
+        r.threshold.is_finite(),
+        "threshold must be finite (JSON-safe), got {}",
+        r.threshold
+    );
+    let q = r.q_vals.as_ref().expect("q_vals must be Some for BH/BY");
+    assert_eq!(q.len(), dat.len());
+    let mut from_q: Vec<usize> = (0..dat.len()).filter(|&i| q[i] <= level).collect();
+    let mut from_thresh: Vec<usize> = (0..dat.len())
+        .filter(|&i| dat[i].abs() > r.threshold)
+        .collect();
+    let mut from_sig = r.sig_indices.clone();
+    from_q.sort_unstable();
+    from_thresh.sort_unstable();
+    from_sig.sort_unstable();
+    assert_eq!(from_sig, from_q, "sig_indices != {{q <= level}}");
+    assert_eq!(
+        from_thresh, from_q,
+        "{{|score| > threshold}} != {{q <= level}} (threshold={})",
+        r.threshold
+    );
+    let sq = r
+        .sig_q_vals
+        .as_ref()
+        .expect("sig_q_vals must be Some for BH/BY");
+    assert_eq!(sq.len(), r.sig_indices.len());
+    for (&i, &v) in r.sig_indices.iter().zip(sq) {
+        assert_eq!(v, q[i]);
+    }
+}
+
+#[test]
+fn bh_and_by_threshold_equivalence_ties_and_nan() {
+    use treewas::rstats::{p_adjust_bh, p_adjust_by};
+    // 999 null scores uniformly in [0.001, 0.999], so MC p-values are multiples of 1/1000
+    let sim: Vec<f64> = (1..=999).map(|i| i as f64 / 1000.0).collect();
+    // Observed scores with:
+    // - 3 strong hits tied at |score| = 1.0 (both signs), p = 1/1000 = 0.001
+    // - 2 moderate hits tied at |score| = 0.995, p = 6/1000 = 0.006
+    // - 2 NaN scores (excluded from m)
+    // - 3 weak scores (0.5, -0.5, 0.2)
+    let dat = [
+        -1.0,
+        0.5,
+        f64::NAN,
+        1.0,
+        0.995,
+        -0.5,
+        -0.995,
+        f64::NAN,
+        1.0,
+        0.2,
+    ];
+    let names: Vec<String> = (0..dat.len()).map(|i| format!("L{i}")).collect();
+    // 8 non-NaN loci => m = 8
+    for corr in [Correction::Bh, Correction::By] {
+        for pvalue in [PValueKind::MonteCarlo, PValueKind::R] {
+            for level in [0.005, 0.01, 0.05, 0.5] {
+                let r = get_sig_snps(
+                    &dat,
+                    &sim,
+                    &names,
+                    &SigOptions {
+                        p_value: level,
+                        correction: corr,
+                        pvalue,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_threshold_equiv(&dat, &r, level);
+                let q = r.q_vals.as_ref().unwrap();
+                assert!(q[2].is_nan() && q[7].is_nan());
+                // Verify q_vals match p_adjust_* directly with m = 8 (NaNs excluded)
+                let expected = match corr {
+                    Correction::Bh => p_adjust_bh(&r.p_vals, 8).unwrap(),
+                    Correction::By => p_adjust_by(&r.p_vals, 8).unwrap(),
+                    _ => unreachable!(),
+                };
+                for (a, b) in q.iter().zip(&expected) {
+                    assert!(same(*a, *b), "{corr:?} {pvalue:?}: {a} vs {b}");
+                }
+            }
+        }
+    }
+
+    // Specific numerical check for MonteCarlo at level = 0.01:
+    // 3 hits at p = 0.001 (ranks 1..=3): BH q = 8/3 * 0.001 = 0.002667 <= 0.01 (rejected)
+    // 2 moderate hits at p = 0.006 (ranks 4..=5): BH q = 8/5 * 0.006 = 0.0096 <= 0.01 (rejected!)
+    // BY factor c(8) = 2.717857:
+    // 3 hits at p = 0.001: BY q = 2.717857 * 8/3 * 0.001 = 0.007248 <= 0.01 (rejected)
+    // 2 moderate hits at p = 0.006: BY q = 2.717857 * 8/5 * 0.006 = 0.02609 > 0.01 (not rejected)
+    let r_bh = get_sig_snps(
+        &dat,
+        &sim,
+        &names,
+        &SigOptions {
+            p_value: 0.01,
+            correction: Correction::Bh,
+            pvalue: PValueKind::MonteCarlo,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r_bh.sig_indices, vec![0, 3, 8, 4, 6]);
+    assert_eq!(r_bh.threshold, 0.5);
+
+    let r_by = get_sig_snps(
+        &dat,
+        &sim,
+        &names,
+        &SigOptions {
+            p_value: 0.01,
+            correction: Correction::By,
+            pvalue: PValueKind::MonteCarlo,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r_by.sig_indices, vec![0, 3, 8]);
+    assert_eq!(r_by.threshold, 0.995);
+
+    // n_tests = 3 multiplies m (m = 8 * 3 = 24):
+    // 3 hits at p = 0.001: BH q = 24/3 * 0.001 = 0.008 <= 0.01
+    // 2 moderate hits at p = 0.006: BH q = 24/5 * 0.006 = 0.0288 > 0.01
+    let r_bh3 = get_sig_snps(
+        &dat,
+        &sim,
+        &names,
+        &SigOptions {
+            p_value: 0.01,
+            correction: Correction::Bh,
+            n_tests: 3,
+            pvalue: PValueKind::MonteCarlo,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r_bh3.sig_indices, vec![0, 3, 8]);
+    assert_threshold_equiv(&dat, &r_bh3, 0.01);
+}
+
+#[test]
+fn bh_by_edge_cases_none_rejected_and_all_rejected() {
+    let sim: Vec<f64> = (1..=100).map(|i| i as f64 / 100.0).collect();
+    let names: Vec<String> = (0..4).map(|i| format!("L{i}")).collect();
+
+    // Case A: zero loci rejected (MC floor = 1/101 ≈ 0.0099; with m = 4 and alpha = 0.001, none rejected)
+    let dat_none = [1.5, 0.5, 0.2, f64::NAN];
+    let r = get_sig_snps(
+        &dat_none,
+        &sim,
+        &names,
+        &SigOptions {
+            p_value: 0.001,
+            correction: Correction::Bh,
+            pvalue: PValueKind::MonteCarlo,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(r.sig_indices.is_empty());
+    assert_eq!(r.threshold, 1.5);
+    assert_threshold_equiv(&dat_none, &r, 0.001);
+
+    // Case B: all non-NaN loci rejected, min_rej > 0
+    let dat_all = [2.0, -1.5, f64::NAN, 1.2];
+    let r_all = get_sig_snps(
+        &dat_all,
+        &sim,
+        &names,
+        &SigOptions {
+            p_value: 0.05,
+            correction: Correction::Bh,
+            pvalue: PValueKind::MonteCarlo,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r_all.sig_indices, vec![0, 1, 3]);
+    assert_eq!(r_all.threshold, 0.0);
+    assert_threshold_equiv(&dat_all, &r_all, 0.05);
+
+    // Case C: all loci rejected including score == 0.0 (R mode with all-zero null => p = 0)
+    let zero_sim = vec![0.0; 100];
+    let dat_zero = [0.0, 0.5, -0.5, 0.0];
+    let r_zero = get_sig_snps(
+        &dat_zero,
+        &zero_sim,
+        &names,
+        &SigOptions {
+            p_value: 0.01,
+            correction: Correction::Bh,
+            pvalue: PValueKind::R,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r_zero.sig_indices.len(), 4);
+    assert!(r_zero.threshold < 0.0);
+    assert_threshold_equiv(&dat_zero, &r_zero, 0.01);
+
+    // Case D: all observed scores NaN
+    let dat_nan = [f64::NAN; 4];
+    let r_nan = get_sig_snps(
+        &dat_nan,
+        &sim,
+        &names,
+        &SigOptions {
+            p_value: 0.01,
+            correction: Correction::By,
+            pvalue: PValueKind::MonteCarlo,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(r_nan.sig_indices.is_empty());
+    assert_eq!(r_nan.threshold, 1.0);
+    assert_threshold_equiv(&dat_nan, &r_nan, 0.01);
+
+    // Default Bonf/Fdr/None leave q_vals as None
+    for corr in [Correction::Bonferroni, Correction::Fdr, Correction::None] {
+        let r_other = get_sig_snps(
+            &dat_all,
+            &sim,
+            &names,
+            &SigOptions {
+                correction: corr,
+                pvalue: PValueKind::MonteCarlo,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(r_other.q_vals.is_none());
+        assert!(r_other.sig_q_vals.is_none());
+    }
+}
+
+#[test]
+fn mc_resolution_warnings_cover_bh_and_by() {
+    // BH: m = 300, N = 3000, level = 0.01 -> needs at least 10 floor-level loci
+    let w_bh = mc_resolution_warning(Correction::Bh, PValueKind::MonteCarlo, 0.01, 300, 3000)
+        .expect("should warn");
+    assert!(
+        w_bh.contains("at least 10") && w_bh.contains("--n-snps-sim"),
+        "{w_bh}"
+    );
+    // BH: N = 30000 -> 1 floor-level locus suffices -> no warning
+    assert!(
+        mc_resolution_warning(Correction::Bh, PValueKind::MonteCarlo, 0.01, 300, 30000).is_none()
+    );
+
+    // BY: m = 300, N = 3000, level = 0.01 -> c(300) ≈ 6.2827, ceil(300 * 6.2827 / (3001 * 0.01)) = 63
+    let w_by = mc_resolution_warning(Correction::By, PValueKind::MonteCarlo, 0.01, 300, 3000)
+        .expect("should warn");
+    assert!(
+        w_by.contains("at least 63") && w_by.contains("--n-snps-sim"),
+        "{w_by}"
+    );
+    // BY: N = 200000 -> 1 floor-level locus suffices -> no warning
+    assert!(
+        mc_resolution_warning(Correction::By, PValueKind::MonteCarlo, 0.01, 300, 200_000).is_none()
+    );
+
+    // Too coarse to reject any locus (k_min > m): m = 10, N = 10, level = 0.01 => k_min = 91 > 10
+    let w_coarse = mc_resolution_warning(Correction::Bh, PValueKind::MonteCarlo, 0.01, 10, 10)
+        .expect("should warn");
+    assert!(
+        w_coarse.contains("too coarse to reject any locus"),
+        "{w_coarse}"
+    );
+
+    // R mode and Bonferroni/Fdr/None never emit MC resolution warning
+    assert!(mc_resolution_warning(Correction::Bh, PValueKind::R, 0.01, 300, 3000).is_none());
+    assert!(
+        mc_resolution_warning(
+            Correction::Bonferroni,
+            PValueKind::MonteCarlo,
+            0.01,
+            300,
+            3000
+        )
+        .is_none()
+    );
+    assert!(
+        mc_resolution_warning(Correction::Fdr, PValueKind::MonteCarlo, 0.01, 300, 3000).is_none()
+    );
+    assert!(
+        mc_resolution_warning(Correction::None, PValueKind::MonteCarlo, 0.01, 300, 3000).is_none()
+    );
+}

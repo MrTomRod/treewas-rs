@@ -273,3 +273,67 @@ fn monte_carlo_p_values_never_zero_and_ties_use_a_tolerance() {
     let rr = get_sig_snps(&dat, &sim, &names, &SigOptions::default()).unwrap();
     assert_eq!(rr.p_vals[1], 0.0);
 }
+
+#[test]
+fn bh_and_by_pipeline_and_r_mode_notice() {
+    let (s, p, t) = load("small_binary");
+    // Native BH with n_snps_sim = 10000: floor = 1/10001; 5 planted loci give q = 300/5 / 10001 ≈ 0.006 <= 0.01
+    let r_bh = treewas(
+        s.clone(),
+        p.clone(),
+        t.clone(),
+        &TreeWasOptions {
+            mode: Mode::Native,
+            seed: Some(1),
+            p_value_correct: Correction::Bh,
+            n_snps_sim: Some(10_000),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        r_bh.combined,
+        vec!["L0034", "L0113", "L0144", "L0184", "L0250"]
+    );
+    for tr in &r_bh.tests {
+        let q = tr.q_vals.as_ref().expect("q_vals present for BH");
+        assert_eq!(q.len(), 300);
+        for (i, &score) in tr.corr_dat.iter().enumerate() {
+            assert_eq!(score.abs() > tr.threshold, q[i] <= 0.01);
+        }
+    }
+    let ct = r_bh.combined_table().unwrap();
+    assert!(ct.q_value.is_some());
+    // With N = 10000, m = 300, alpha = 0.01: k_min = ceil(300 / (10001 * 0.01)) = 3 -> MC resolution warning
+    assert!(
+        r_bh.warnings
+            .iter()
+            .any(|w| w.contains("BH:") && w.contains("at least 3")),
+        "{:?}",
+        r_bh.warnings
+    );
+
+    // ReferenceR with BH: allowed with an extension notice in notices
+    let r_ref = treewas(
+        s,
+        p,
+        t,
+        &TreeWasOptions {
+            mode: Mode::ReferenceR,
+            seed: Some(1),
+            p_value_correct: Correction::By,
+            tests: vec![Test::Terminal],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        r_ref
+            .notices
+            .iter()
+            .any(|n| n.contains("treewas-rs extension")),
+        "{:?}",
+        r_ref.notices
+    );
+    assert!(r_ref.tests[0].q_vals.is_some());
+}

@@ -167,8 +167,8 @@ is an error.
 
 | file | content |
 |---|---|
-| `loci.tsv` | One row per analysed locus. Columns: `locus`, `index` (1-based position among the analysed loci), then for each test run `<test>.score`, `<test>.p_value`, `<test>.significant` (0/1; `abs(score) > threshold`), and `significant_any`. |
-| `significant.tsv` | Loci significant in at least one test (the table of R's `write.treeWAS`). Columns: `name`, `locus`, `score.<test>`, `p.value.<test>` (`NA` where the locus is not significant in that test), then, for binary phenotypes, the contingency counts `G1P1 G0P0 G1P0 G0P1` (genotype / phenotype), for categorical phenotypes `G0P<level>`, `G1P<level>` per level. |
+| `loci.tsv` | One row per analysed locus. Columns: `locus`, `index` (1-based position among the analysed loci), then for each test run `<test>.score`, `<test>.p_value`, `<test>.q_value` (only with `--p-value-correct bh`/`by`), `<test>.significant` (0/1; `abs(score) > threshold`), and `significant_any`. |
+| `significant.tsv` | Loci significant in at least one test (the table of R's `write.treeWAS`). Columns: `name`, `locus`, `score.<test>`, `p.value.<test>`, `q.value.<test>` (only with `--p-value-correct bh`/`by`; `NA` where the locus is not significant in that test), then, for binary phenotypes, the contingency counts `G1P1 G0P0 G1P0 G0P1` (genotype / phenotype), for categorical phenotypes `G0P<level>`, `G1P<level>` per level. |
 | `summary.json` | Version, settings actually used (mode, seed, tests, options), data summary (counts, removed individuals/loci, the `n.subs` distribution, phenotype kind), threshold, minimum p-value and significant loci per test, combined significant loci, pairwise summary, warnings, notices, and the list of files written. |
 | `tree.nwk` | The processed tree (midpoint-rooted if needed, individuals without data removed, negative lengths zeroed, internal nodes named `NODE_<id>`). |
 | `phen_rec.tsv` | `node`, `value`: reconstructed phenotype at every tip and internal node (only if the simultaneous or subsequent test ran). |
@@ -186,7 +186,7 @@ Common options (all in `treewas run --help`):
 | `--test` | tests to run (`terminal`, `simultaneous`, `subsequent`) | all three |
 | `--n-snps-sim N` | number of simulated loci | 10 x number of loci |
 | `--n-subs FILE` / `--n-subs-poisson MEAN` | distribution of substitutions per simulated locus | Fitch parsimony of the real loci |
-| `--p-value`, `--p-value-correct`, `--p-value-by` | level, `bonf`/`fdr`/`none`, `count`/`density` | `0.01`, `bonf`, `count` |
+| `--p-value`, `--p-value-correct`, `--p-value-by` | level (q-value level for `bh`/`by`), `bonf`/`bh`/`by`/`fdr`/`none`, `count`/`density` | `0.01`, `bonf`, `count` |
 | `--snps-reconstruction`, `--snps-sim-reconstruction`, `--phen-reconstruction` | `parsimony` (ACCTRAN) or `ml` | `parsimony` |
 | `--correct-prop` | marginal-corrected terminal and subsequent scores | off |
 | `--phen-transform rank` | replace a numeric phenotype by its average ranks (the vignette's `phen.cont.rank`) | `none` |
@@ -243,9 +243,12 @@ Given a tree, a binary (or continuous, or categorical) phenotype and a genotype 
    substitutions per locus drawn in proportion to the Fitch parsimony counts of the real loci, substitutions placed on
    branches with probability proportional to branch length. Simulated loci are scored like real ones (and get the missing
    data pattern of the real loci).
-4. **Threshold.** For each test the threshold is the `1 - p/L` quantile of the absolute null scores (`p` = `--p-value`,
-   `L` = number of loci: Bonferroni over loci). A locus is significant if the absolute value of its score exceeds the
-   threshold. A locus can be significant in one test and not in another; `combined` is the union.
+4. **Threshold.** By default (`--p-value-correct bonf`), the threshold for each test is the `1 - p/L` quantile of the
+   absolute null scores (`p` = `--p-value`, `L` = number of loci: Bonferroni over loci), and a locus is significant if
+   the absolute value of its score exceeds the threshold. With `--p-value-correct bh` or `by`, step-up FDR control is
+   applied directly to the per-locus p-values at level `q <= p` (see
+   [Step-up FDR corrections](#step-up-fdr-corrections-bh-by)). A locus can be significant in one test and not in
+   another; `combined` is the union.
 
 ## Modes
 
@@ -322,14 +325,34 @@ patched in the reference). As of 2026-12-03 none is fixed upstream (checked agai
 | summation | R's `colSums` accumulates in x87 80-bit `long double` | correctly rounded double-double accumulation (plain `f64` where all terms are integers) | equal to R when R's sums are exact (binary phenotypes), else within 1 ulp |
 | memory/chunking | `chunk.size`/`mem.lim` split the simulation | simulated loci are streamed one at a time; memory is O(threads x nodes + loci) | no chunking; R runs that used chunks cannot be reproduced |
 
+### Step-up FDR corrections (`bh`, `by`)
+
+`treewas-rs` adds two proper step-up false discovery rate procedures (`--p-value-correct bh` and `by`, treewas-rs
+extensions not present in R treeWAS) applied per test to the per-locus p-values over the `m` non-`NaN` analysed loci
+(rejecting loci with adjusted `q <= --p-value`, matching R's `p.adjust(..., "BH"|"BY") <= alpha` and `statsmodels`
+`multipletests`). `bh` (Benjamini & Hochberg 1995) controls FDR under independence or positive regression dependence on
+a subset (PRDS), which is the plausible regime for clonal microbial loci evaluated against a shared null distribution;
+`by` (Benjamini & Yekutieli 2001) controls FDR under arbitrary dependence at the cost of dividing the threshold by the
+harmonic factor `c(m) = sum_{i=1..m} 1/i ≈ ln(m) + 0.577`. In both modes `loci.tsv` and `significant.tsv` gain per-test
+`q_value` columns and the reported score `threshold` is set so that `abs(score) > threshold` reproduces the exact
+`{q <= level}` set.
+
+**Monte Carlo floor caveat.** In `native` mode the smallest attainable p-value is `1 / (N + 1)` where `N` is the number
+of simulated null loci (`--n-snps-sim`). Under `bh`/`by`, `K` loci sitting at the floor can only be rejected when
+`K * level / (m * c) >= 1 / (N + 1)`, so fewer than `ceil(m * c / ((N + 1) * level))` floor-level hits cannot be called
+significant regardless of effect size (with the default `N = 10 * m` and `level = 0.01`, BH needs at least 10
+floor-level loci). Whenever `ceil(m * c / ((N + 1) * level)) > 1` under `bh`/`by`, `treewas` logs a warning (also
+recorded in `summary.json`) and suggests increasing `--n-snps-sim`.
+
 ### Kept as in R although questionable
 
 These are reproduced in all modes and documented, and are not patched in reference R; whether to change them is a
 scientific decision for the user.
 
-* **`--p-value-correct fdr`** is not an FDR procedure: the threshold ends up at (about) the maximum of the null scores
-  (the R source carries a comment questioning its own `p.adjust` call). On the example above, with `fdr` the thresholds are
-  0.5333, 3.0 and 0.7414, which equal the maximum absolute null scores of this run. Use `bonf` (default) or `none`.
+* **`--p-value-correct fdr`** is R treeWAS's literal `"fdr"` branch, not a standard FDR procedure: the threshold ends up
+  at (about) the maximum of the null scores (the R source carries a comment questioning its own `p.adjust` call). On the
+  example above, with `fdr` the thresholds are 0.5333, 3.0 and 0.7414, which equal the maximum absolute null scores of
+  this run. It is kept under `fdr` for R parity; use `bh` or `by` for step-up FDR, or `bonf` (default) / `none`.
 * **Bonferroni divides by the number of loci only**, not by loci x 3 tests (R's `n.tests` is always 1).
 * **Missing genotypes are a third state in the reconstruction** (they take part as a state in the parsimony sets) but
   ambiguity in the Fitch substitution count. After the fix of item 1 a node whose set contains NA takes the weight of

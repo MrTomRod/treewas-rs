@@ -62,9 +62,11 @@ fn parse_correction(s: &str) -> PyResult<Correction> {
     match s.to_ascii_lowercase().as_str() {
         "bonf" | "bonferroni" => Ok(Correction::Bonferroni),
         "fdr" => Ok(Correction::Fdr),
+        "bh" | "fdr_bh" => Ok(Correction::Bh),
+        "by" | "fdr_by" => Ok(Correction::By),
         "none" | "false" => Ok(Correction::None),
         o => bad(format!(
-            "unknown p_value_correct {o:?} (use 'bonf', 'fdr' or 'none')"
+            "unknown p_value_correct {o:?} (use 'bonf', 'bh', 'by', 'fdr' or 'none')"
         )),
     }
 }
@@ -163,6 +165,7 @@ fn sig_dict<'py>(py: Python<'py>, s: &SigTable) -> PyResult<Bound<'py, PyDict>> 
         arr1(py, s.locus.iter().map(|&x| x as i64).collect()),
     )?;
     d.set_item("p_value", arr1(py, s.p_value.clone()))?;
+    d.set_item("q_value", s.q_value.clone().map(|q| arr1(py, q)))?;
     d.set_item("score", arr1(py, s.score.clone()))?;
     let counts = match &s.extra {
         SigExtra::None => None,
@@ -240,6 +243,7 @@ fn result_dict<'py>(py: Python<'py>, r: TreeWasResult) -> PyResult<Bound<'py, Py
         d.set_item("corr_dat", arr1(py, t.corr_dat.clone()))?;
         d.set_item("corr_sim", arr1(py, t.corr_sim.clone()))?;
         d.set_item("p_vals", arr1(py, t.p_vals.clone()))?;
+        d.set_item("q_vals", t.q_vals.clone().map(|q| arr1(py, q)))?;
         d.set_item("threshold", t.threshold)?;
         d.set_item("min_p", t.min_p)?;
         d.set_item("n_nan_sim", t.n_nan_sim)?;
@@ -264,6 +268,17 @@ fn result_dict<'py>(py: Python<'py>, r: TreeWasResult) -> PyResult<Bound<'py, Py
     }
     d.set_item("score", scores)?;
     d.set_item("p_value", pv)?;
+    let qv = match &ct.q_value {
+        Some(qvs) => {
+            let qd = PyDict::new(py);
+            for (i, t) in r.tests.iter().enumerate() {
+                qd.set_item(t.test.name(), arr1(py, qvs[i].clone()))?;
+            }
+            Some(qd)
+        }
+        None => None,
+    };
+    d.set_item("q_value", qv)?;
     // categorical phenotypes: the counts come from the per-test tables
     let counts = if let Some(c) = &ct.counts {
         Some(counts_dict(
@@ -299,6 +314,7 @@ fn result_dict<'py>(py: Python<'py>, r: TreeWasResult) -> PyResult<Bound<'py, Py
                     td.set_item("corr_dat", arr1(py, t.corr_dat.clone()))?;
                     td.set_item("corr_sim", t.corr_sim.clone().map(|c| arr1(py, c)))?;
                     td.set_item("p_vals", arr1(py, t.p_vals.clone()))?;
+                    td.set_item("q_vals", t.q_vals.clone().map(|q| arr1(py, q)))?;
                     td.set_item("threshold", t.threshold)?;
                     td.set_item("min_p", t.min_p)?;
                     td.set_item(

@@ -66,6 +66,7 @@ def _sig(d: Optional[dict[str, Any]]) -> Optional[SignificantTable]:
         names=list(d["names"]),
         locus=d["locus"],
         p_value=d["p_value"],
+        q_value=d.get("q_value"),
         score=d["score"],
         counts=_counts(d["counts"]),
     )
@@ -78,6 +79,7 @@ def _build_result(r: dict[str, Any]) -> TreeWasResult:
             corr_dat=t["corr_dat"],
             corr_sim=t["corr_sim"],
             p_values=t["p_vals"],
+            q_values=t.get("q_vals"),
             threshold=t["threshold"],
             min_p=t["min_p"],
             n_nan_sim=t["n_nan_sim"],
@@ -91,6 +93,7 @@ def _build_result(r: dict[str, Any]) -> TreeWasResult:
         locus=ct["locus"],
         score=ct["score"],
         p_value=ct["p_value"],
+        q_value=ct.get("q_value"),
         counts=_counts(ct["counts"]),
     )
     pairwise = None
@@ -108,6 +111,7 @@ def _build_result(r: dict[str, Any]) -> TreeWasResult:
                         corr_dat=t["corr_dat"],
                         corr_sim=t["corr_sim"],
                         p_values=t["p_vals"],
+                        q_values=t.get("q_vals"),
                         threshold=t["threshold"],
                         min_p=t["min_p"],
                         sig_indices=t["sig_indices"],
@@ -237,8 +241,10 @@ def treewas(
     na_rm
         Remove loci with more than 75 % missing values.
     p_value, p_value_correct, p_value_by
-        Significance level, correction (``"bonf"``, ``"fdr"``, ``"none"``)
-        and threshold by ``"count"`` or ``"density"`` of the null scores.
+        Significance level (or FDR q-value level for ``"bh"`` / ``"by"``),
+        correction (``"bonf"``, ``"bh"``, ``"by"``, ``"fdr"`` [R literal],
+        ``"none"``) and threshold by ``"count"`` or ``"density"`` of the null
+        scores (ignored for ``"bh"`` / ``"by"``).
     seed
         Random seed: any non-negative integer in native mode, a 32-bit
         integer in the R modes.  If omitted a seed is drawn and returned in

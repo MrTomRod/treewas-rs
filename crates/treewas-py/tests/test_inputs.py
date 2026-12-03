@@ -176,7 +176,25 @@ def test_p_value_correct_variants(base):
     snps, phen, tree, kw, _ = base
     df = snps.to_frame()
     for v in ("bonf", "fdr", "none", False, None):
-        treewas.treewas(df, phen, tree, **{**kw, "p_value_correct": v})
+        r = treewas.treewas(df, phen, tree, **{**kw, "p_value_correct": v})
+        assert r["terminal"].q_values is None
+        assert r.combined_table.q_value is None
+        assert "terminal.q_value" not in r.to_frame().columns
+    for v in ("bh", "by", "fdr_bh", "fdr_by"):
+        r = treewas.treewas(df, phen, tree, **{**kw, "n_snps_sim": 10000, "p_value_correct": v, "p_value": 0.05})
+        q = r["terminal"].q_values
+        assert q is not None and len(q) == len(r.locus_names)
+        np.testing.assert_array_equal(
+            np.abs(r["terminal"].corr_dat) > r["terminal"].threshold,
+            q <= 0.05,
+        )
+        frame = r.to_frame()
+        assert "terminal.q_value" in frame.columns
+        if r["terminal"].significant is not None:
+            assert r["terminal"].significant.q_value is not None
+            assert "q_value" in r["terminal"].significant.to_frame().columns
+            assert r.combined_table.q_value is not None
+            assert "q_value.terminal" in r.significant().columns
 
 
 def test_gil_is_released(base):

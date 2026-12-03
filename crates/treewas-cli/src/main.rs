@@ -55,6 +55,8 @@ enum TestArg {
 enum CorrectArg {
     Bonf,
     Fdr,
+    Bh,
+    By,
     None,
 }
 
@@ -139,10 +141,10 @@ struct RunArgs {
     /// distribution (not what R's `treeWAS()` does).
     #[arg(long)]
     n_subs_poisson: Option<f64>,
-    /// Nominal significance level.
+    /// Nominal significance level (or FDR q-value level for `bh` / `by`).
     #[arg(long, default_value_t = 0.01)]
     p_value: f64,
-    /// Multiple-testing correction of the threshold.
+    /// Multiple-testing correction (`bonf`, `bh`, `by`, `fdr` [R literal], `none`).
     #[arg(long, value_enum, default_value_t = CorrectArg::Bonf)]
     p_value_correct: CorrectArg,
     /// Threshold from quantiles of the null scores or of their density.
@@ -314,6 +316,8 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
         p_value_correct: match a.p_value_correct {
             CorrectArg::Bonf => Correction::Bonferroni,
             CorrectArg::Fdr => Correction::Fdr,
+            CorrectArg::Bh => Correction::Bh,
+            CorrectArg::By => Correction::By,
             CorrectArg::None => Correction::None,
         },
         p_value_by: match a.p_value_by {
@@ -348,6 +352,9 @@ fn write_loci(res: &TreeWasResult, path: &Path) -> Result<(), String> {
         let n = t.test.name();
         head.push(format!("{n}.score"));
         head.push(format!("{n}.p_value"));
+        if t.q_vals.is_some() {
+            head.push(format!("{n}.q_value"));
+        }
         head.push(format!("{n}.significant"));
     }
     head.push("significant_any".into());
@@ -361,6 +368,9 @@ fn write_loci(res: &TreeWasResult, path: &Path) -> Result<(), String> {
             any |= sig;
             row.push(fnum(s));
             row.push(fnum(t.p_vals[j]));
+            if let Some(q) = &t.q_vals {
+                row.push(fnum(q[j]));
+            }
             row.push(u8::from(sig).to_string());
         }
         row.push(u8::from(any).to_string());
@@ -380,6 +390,11 @@ fn write_significant(res: &TreeWasResult, path: &Path) -> Result<(), String> {
     }
     for t in &res.tests {
         head.push(format!("p.value.{}", t.test.name()));
+    }
+    if tab.q_value.is_some() {
+        for t in &res.tests {
+            head.push(format!("q.value.{}", t.test.name()));
+        }
     }
     let mut cat_cols: Vec<String> = Vec::new();
     if tab.counts.is_some() {
@@ -403,6 +418,11 @@ fn write_significant(res: &TreeWasResult, path: &Path) -> Result<(), String> {
         }
         for t in 0..res.tests.len() {
             row.push(fnum(tab.p_value[t][i]));
+        }
+        if let Some(qv) = &tab.q_value {
+            for col in qv {
+                row.push(fnum(col[i]));
+            }
         }
         if let Some(c) = &tab.counts {
             row.extend([c[i].g1p1, c[i].g0p0, c[i].g1p0, c[i].g0p1].map(|v| v.to_string()));
@@ -467,6 +487,9 @@ fn write_pairwise(res: &TreeWasResult, out: &OutPaths) -> Result<Vec<PathBuf>, S
         for t in &p.tests {
             head.push(format!("{}.score", t.test.name()));
             head.push(format!("{}.p_value", t.test.name()));
+            if t.q_vals.is_some() {
+                head.push(format!("{}.q_value", t.test.name()));
+            }
             head.push(format!("{}.significant", t.test.name()));
         }
         head.extend(p.counts.columns.iter().cloned());
@@ -480,6 +503,9 @@ fn write_pairwise(res: &TreeWasResult, out: &OutPaths) -> Result<Vec<PathBuf>, S
             for t in &p.tests {
                 row.push(fnum(t.corr_dat[i]));
                 row.push(fnum(t.p_vals[i]));
+                if let Some(q) = &t.q_vals {
+                    row.push(fnum(q[i]));
+                }
                 row.push(u8::from(t.sig_indices.contains(&i)).to_string());
             }
             row.extend(p.counts.rows[i].iter().map(|v| v.to_string()));

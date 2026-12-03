@@ -46,12 +46,18 @@ class SignificantTable:
     p_value: FloatArray
     score: FloatArray
     counts: Optional[CountTable] = None
+    #: adjusted q-values (present when ``p_value_correct`` is ``"bh"`` or ``"by"``)
+    q_value: Optional[FloatArray] = None
 
     def to_frame(self) -> Any:
         """pandas DataFrame indexed by locus name."""
         pd = _pandas()
+        cols: dict[str, Any] = {"locus": self.locus, "p_value": self.p_value}
+        if self.q_value is not None:
+            cols["q_value"] = self.q_value
+        cols["score"] = self.score
         df = pd.DataFrame(
-            {"locus": self.locus, "p_value": self.p_value, "score": self.score},
+            cols,
             index=pd.Index(self.names, name="name"),
         )
         if self.counts is not None:
@@ -81,6 +87,8 @@ class TestResult:
     n_nan_sim: int
     #: significant loci (``None`` if there are none)
     significant: Optional[SignificantTable]
+    #: adjusted q-value of every locus (present for ``"bh"`` / ``"by"``, else ``None``)
+    q_values: Optional[FloatArray] = None
 
     @property
     def significant_names(self) -> list[str]:
@@ -103,6 +111,8 @@ class PairwiseTest:
     #: 0-based indices into :attr:`PairResult.loci` of the significant loci
     sig_indices: npt.NDArray[np.int64]
     sig_names: list[str]
+    #: adjusted q-values (present for ``"bh"`` / ``"by"``, else ``None``)
+    q_values: Optional[FloatArray] = None
 
 
 @dataclass
@@ -128,6 +138,8 @@ class PairResult:
             sig[t.sig_indices] = True
             data[f"{n}.score"] = t.corr_dat
             data[f"{n}.p_value"] = t.p_values
+            if t.q_values is not None:
+                data[f"{n}.q_value"] = t.q_values
             data[f"{n}.significant"] = sig
         for k, c in enumerate(self.counts.columns):
             data[c] = self.counts.values[:, k]
@@ -147,6 +159,8 @@ class CombinedTable:
     score: dict[str, FloatArray]
     p_value: dict[str, FloatArray]
     counts: Optional[CountTable]
+    #: adjusted q-values per test (present for ``"bh"`` / ``"by"``, else ``None``)
+    q_value: Optional[dict[str, FloatArray]] = None
 
     def to_frame(self) -> Any:
         pd = _pandas()
@@ -155,6 +169,9 @@ class CombinedTable:
             data[f"score.{n}"] = v
         for n, v in self.p_value.items():
             data[f"p_value.{n}"] = v
+        if self.q_value is not None:
+            for n, v in self.q_value.items():
+                data[f"q_value.{n}"] = v
         if self.counts is not None:
             for k, c in enumerate(self.counts.columns):
                 data[c] = self.counts.values[:, k]
@@ -253,6 +270,8 @@ class TreeWasResult:
             any_sig |= sig
             data[f"{n}.score"] = t.corr_dat
             data[f"{n}.p_value"] = t.p_values
+            if t.q_values is not None:
+                data[f"{n}.q_value"] = t.q_values
             data[f"{n}.significant"] = sig
         data["significant_any"] = any_sig
         return pd.DataFrame(data, index=pd.Index(self.locus_names, name="locus"))
