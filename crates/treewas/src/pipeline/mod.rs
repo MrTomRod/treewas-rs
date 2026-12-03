@@ -1,20 +1,29 @@
 //! End-to-end driver: port of the `treeWAS()` function (`treeWAS.R`).
 //!
 //! ```no_run
-//! use treewas::pipeline::{treewas, TreeWasOptions};
+//! use treewas::pipeline::{treewas, Mode, TreeWasOptions};
 //! use treewas::io::*;
 //!
 //! # fn main() -> treewas::Result<()> {
 //! let snps = read_snp_matrix("snps.tsv", &SnpReadOptions::default())?;
 //! let phen = read_phenotype("phen.tsv", &PhenotypeReadOptions::default())?;
 //! let tree = read_tree("tree.nwk")?;
-//! let opts = TreeWasOptions { seed: Some(1), ..Default::default() };
+//! let opts = TreeWasOptions { mode: Mode::ReferenceR, seed: Some(1), ..Default::default() };
 //! let res = treewas(snps, phen, tree, &opts)?;
 //! for t in &res.tests {
 //!     println!("{}: threshold {:.4}", t.test.name(), t.threshold);
 //! }
 //! # Ok(()) }
 //! ```
+//!
+//! # Modes
+//!
+//! One pipeline, three implementation families ([`Mode`]): [`Mode::Native`]
+//! (default) is the method of *reference R* implemented the natural Rust way,
+//! [`Mode::ReferenceR`] is bit-reproducible against reference R (treeWAS +
+//! phangorn with the patches of `validation/patches`), [`Mode::UpstreamR`]
+//! additionally replays the bugs of the unpatched package.  The table on
+//! [`Mode`] lists which component each mode uses.
 //!
 //! # Order of operations (as R)
 //!
@@ -25,7 +34,7 @@
 //!    are entirely `NA` or (with `na_rm`) have more than `floor(3n/4)` `NA`s,
 //!    row alignment to the tip order, negative branch lengths → 0;
 //! 3. phenotype typing (binary / discrete / continuous / categorical) and
-//!    numeric coding ([`TreeWasOptions::keep_numeric_phen_values`]);
+//!    numeric coding ([`TreeWasOptions::phen_transform`]);
 //! 4. phenotype reconstruction (only if the simultaneous or subsequent test
 //!    is requested) and the `n.subs` distribution from Fitch parsimony;
 //! 5. null simulation ([`crate::simulate`]), NA masking, reconstruction and
@@ -51,8 +60,9 @@
 //! cleaner null.
 //!
 //! The R quirks that matter for results are documented on the options and in
-//! the sub-modules; see [`TreeWasOptions::strict_r`] for the switch that
-//! reproduces R in every place where R's behaviour was fixed.
+//! the sub-modules; [`Mode::UpstreamR`] reproduces upstream R in every place
+//! where it was fixed.  [`treewas_with_simulation`] runs the downstream
+//! computations of one mode on the simulated loci of another.
 
 mod engine;
 mod pairwise;

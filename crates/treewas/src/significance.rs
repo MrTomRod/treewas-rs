@@ -20,6 +20,21 @@
 //!   literally.
 //! * `min.p` is `1/length(corr.sim)` (see [`SigResult::min_p`]).
 //!
+//! # Sensitivity to tied scores
+//!
+//! Scores take few distinct values (terminal scores on few individuals,
+//! rank-transformed phenotypes, ML reconstructions), and real and null scores
+//! that "should" be equal can differ in the last bits depending on the
+//! summation order (and, for continuous phenotypes, on the last bits of the
+//! reconstructed ancestral values).  Under R's definition (`1 - ecdf`, strict
+//! `>` threshold) a last-bit difference decides which side of a tie a score
+//! falls on, so p-values (not the thresholds, and in practice not the
+//! significant sets) of tied scores are *not* reproducible across
+//! implementations or summation modes; R's own p-values are arbitrary in the
+//! same way.  [`PValueKind::MonteCarlo`] (the Native default) removes the
+//! sensitivity with a relative tie tolerance; the R definition is kept in the
+//! R modes for parity.
+//!
 //! # `NaN` scores
 //!
 //! In R, a `NaN`/`NA` in `corr.sim` makes `quantile()` stop with

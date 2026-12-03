@@ -106,7 +106,7 @@ explicitly; see quirk S3), `example/raw_columns` (un-reduced 20003-column matrix
 
 ### `_components/` (never gzipped)
 
-* `asr_parsimony.json` – 7 cases (binary 5-tip all 32 patterns; same with NA third level, all 243; trifurcating-root 6 tips all 64 and 300 NA patterns; internal multifurcation 7 tips all 128; binary 8 tips all 256 and 400 NA patterns). Per case: Newick, tree (pruningwise edge matrix), `levels` (`null` = NA level), `patterns` (per pattern, tip order = `tree.tip_label`), `pace_acctran` / `pace_mpr` (**raw** `phangorn::pace` output, `nodes[node][pattern] = [one value per level]`, expanded to all original patterns through the phyDat `index`; ACCTRAN is one-hot, MPR has 0.5/0.5 ties), `get_ancestral_pars` (treeWAS-level conversion: `value[pattern][node]` ∈ {0,1,null}), `fitch_site_na_as_ambiguity` (how `get.fitch.n.mts` scores; `same_via_treeWAS` verifies against `treeWAS::get.fitch.n.mts`) and `fitch_site_na_as_third_level` (levels c(0,1,NA)).
+* `asr_parsimony.json` – 7 cases (binary 5-tip all 32 patterns; same with NA third level, all 243; trifurcating-root 6 tips all 64 and 300 NA patterns; internal multifurcation 7 tips all 128; binary 8 tips all 256 and 400 NA patterns). Per case: Newick, tree (pruningwise edge matrix), `levels` (`null` = NA level), `patterns` (per pattern, tip order = `tree.tip_label`), `pace_acctran` / `pace_mpr` (**raw** `phangorn::pace` output, `nodes[node][pattern] = [one value per level]`, expanded to all original patterns through the phyDat `index`; ACCTRAN returns the normalised state sets, i.e. fractional values such as 0.5 and 1/3 for ambiguous nodes, MPR has 0.5/0.5 ties), `get_ancestral_pars` (treeWAS-level conversion: `value[pattern][node]` ∈ {0,1,null}), `fitch_site_na_as_ambiguity` (how `get.fitch.n.mts` scores; `same_via_treeWAS` verifies against `treeWAS::get.fitch.n.mts`) and `fitch_site_na_as_third_level` (levels c(0,1,NA)).
 * `asr_parsimony_phen.json` – `get.ancestral.pars` on phenotype vectors (binary, 3-, 4-level; non-binary ties → NA).
 * `fastanc.json` – `phytools::fastAnc` (`ace`, variances, CI95) and `asr(type="ML", method="continuous")` on 3 trees (one with an edge length 1e-10, as `asr` substitutes for ≤0).
 * `pml_ml.json` – `phangorn::pml(tree, data)` **with defaults, nothing optimised** (as `asr` does): `bf` (equal 1/k), `Q` (all 1), `rate` 1, `inv` 0, `k` 1, `shape`, `logLik`, `siteLik`, tree actually used by pml; `ancestral.pml(type="ml", return="phyDat")` hard states (1-based level index, ties by random `max.col`, seed in `seed_before_each_call`; rows = tips then `Node1…`), `return="prob"` per-node probability matrices, and the final `treeWAS::asr(type="ML")` matrix (binary, no-NA cases). Cases: binary 6 tips, symmetric 4-tip tie cases (seed 1 vs 2), 3-level, NA as third level, trifurcating root, internal multifurcation.
@@ -129,7 +129,7 @@ Legend: **[B]** apparent bug, **[S]** surprising/undocumented, **[P]** paper-vs-
 ### Reconstruction (asr / get.ancestral.pars / phangorn)
 
 * **A1 [S] NA is a third state in parsimony reconstruction, but ambiguity in Fitch scoring.** `get.ancestral.pars` uses `levels = sort(unique(x), na.last = TRUE)` = c(0,1,NA) with `as.phyDat(type="USER")` (NA becomes a real third state; `allLevels` = "0","1",NA,"?"), then replaces ACCTRAN rows where the NA state is set by NA at that node; `get.fitch.n.mts` uses levels c(0,1) with `ambiguity = NA` (missing = wildcard, costs nothing). The two give different scores for the same data (`_components/asr_parsimony.json`: `fitch_site_na_as_ambiguity` vs `fitch_site_na_as_third_level`). Consequently real-data `n.subs` ignore NAs while `snps_rec`/scores treat them as a state.
-* `phangorn::pace(type = "ACCTRAN")` returns a `phyDat`-classed list of per-node P×levels 0/1 matrices (names: tips, then `NA`); ACCTRAN is one-hot (ties resolved by the accelerated-transformation rule, never both states); `type = "MPR"` returns probabilities with 0.5/0.5 ties. `treeWAS` uses column 2 (state 1) for binary data, so `snps_rec` is the 0/1 ACCTRAN state. For vectors with >2 levels `get.ancestral.pars` sets nodes with ≠1 level in the set to NA (`asr_parsimony_phen.json`). For binary phen `pace` is `try`-ed with ACCTRAN and falls back to MPR on error. `pace` contains a typo (`tree$nodel.label`) without effect.
+* `phangorn::pace(type = "ACCTRAN")` returns a `phyDat`-classed list of per-node P×levels 0/1 matrices (names: tips, then `NA`); ACCTRAN returns the *normalised state sets* (`1/|S|` for each state of the set), so an ambiguous node has values such as 0.5 (or 1/3 with NA as a third state) -- it is not one-hot; `type = "MPR"` returns probabilities with 0.5/0.5 ties. `treeWAS` uses column 2 (state 1) for binary data, so `snps_rec` is the 0/1 ACCTRAN state. For vectors with >2 levels `get.ancestral.pars` sets nodes with ≠1 level in the set to NA (`asr_parsimony_phen.json`). For binary phen `pace` is `try`-ed with ACCTRAN and falls back to MPR on error. `pace` contains a typo (`tree$nodel.label`) without effect.
 * No deprecation warnings were produced by `pace`, `ancestral.pml(return="phyDat")`, `pml`, `midpoint`, `fitch`, `fastAnc` in the installed versions (`quirks.json: deprecation_warnings_from_phangorn_calls` is empty; `ancestral.pml` accepts `return = "prob" | "phyDat" | "ancestral"`; with `"phyDat"` it returns a phyDat of 1-based level indices, internal nodes named `Node1…`). `treeWAS` code ran **unmodified** for all datasets: no patched copies of `ref/` functions were needed.
 * **M1 [S] ML ties are random.** `ancestral.pml(type="ml")` for non-DNA data picks the hard state with `pos[max.col(prob)]`; `max.col` default `ties.method = "random"` consumes the R RNG. Exactly tied probabilities occur in symmetric situations (e.g. root of `((a,b),(c,d))` with pattern 0011; `pml_ml.json` cases `binary4_symmetric_root_tie` seed 1 vs 2). The phenotype ML reconstruction runs *before* any seeding in `treeWAS`, the snps ML ones after `snp.sim`'s last `set.seed`. Results of ML reconstructions are RNG-state dependent (fixtures: after `set.seed(2024)`).
 * `pml(tree, data)` defaults (nothing optimised): `bf = 1/k` for USER data (not empirical), `Q` all ones, `k = 1`, `inv = 0`, `rate = 1`, `site.rate = "gamma"` irrelevant; internal multifurcations are kept (pml tree has the same nodes) — see `pml_ml.json` `tree_used_*`. `asr` replaces edge lengths ≤ 0 by `1e-10` before ML (both snps and phen) but not before parsimony.
@@ -156,22 +156,37 @@ Legend: **[B]** apparent bug, **[S]** surprising/undocumented, **[P]** paper-vs-
 * NA/other filters: a locus is removed if its NA count (over individuals remaining after row removal) is `> floor(0.75·n)` (strict; boundary fixture in `small_na`: 22 kept, 23 removed) or all-NA; individuals are removed for missing phenotype (warning `The phenotypic variable for individual(s) … is missing`) or all-NA genotype ("Removing 1 missing individual(s); only NAs in row(s)." — message text is a fixed string).
 
 
-## Fixed-R fixtures (`crates/treewas/tests/fixtures/pipeline_fixed/`)
+## Reference-R fixtures (`crates/treewas/tests/fixtures/pipeline_reference/`)
 
-Same layout as `pipeline/`, generated by `validation/gen_fixtures_fixed.sh` from **patched** R: the patch files in
-`validation/patches/` are applied (host `patch -p1`, the image has no `patch`/`git`) to a temporary copy of `ref/treeWAS`,
-which the generator installs with `R CMD INSTALL` into a temporary library shadowing the image's upstream treeWAS, and the
-instrumentation re-parses the patched sources.  `ref/` and the image are untouched.  Same datasets, variants, seeds and
-code paths as the upstream run (inputs are not rewritten; `_components/` and the canonical-object check are not
-repeated).  Each `meta.json` has `patches_applied`.  Currently one patch, `0001-consistent-ambiguous-asr` (see
-`validation/patches/README.md`): reconstructions of real and simulated loci (when NA is present / simulated), hence
-scores 2 and 3, significance and pairwise results can differ.
+**Reference R** = treeWAS + phangorn with the patches of `validation/patches/` (every bug fixed in the Rust port has a
+patch; see `validation/patches/README.md`); **upstream R** = the unpatched packages (`fixtures/pipeline/`).  The reference
+fixtures are generated by the *same* script in the `treewas-reference` image (build and usage: `validation/README.md`):
 
-**Only files that differ from upstream's are stored** (byte-identical ones were removed to save space, 6.7 MB total):
-loaders search `pipeline_fixed/<fixture>/` first and fall back to `pipeline/<fixture>/`.
+```
+podman run --rm -v "$PWD":/work:z -w /work treewas-reference Rscript validation/gen_fixtures.R
+```
 
-Parity of the Rust port (tests `pipeline_fixtures.rs`): default mode ⇔ `pipeline_fixed` fixtures, `strict_r` ⇔ upstream
-`pipeline` fixtures.  Impact of the bug on the results (default vs strict, `pipeline_impact_of_fixed_ambiguity_rule`
-test): thresholds change by at most 0.03 (continuous, `phen_ml` variants), no significant set changes in any dataset;
-`example`: 189 real loci change in the simultaneous score (max |d| = 1.0), 209 in the subsequent score (max 0.040),
-20 / 151 of 92,300 null scores change; thresholds and the 10 significant loci are identical.
+The script detects the image (`/opt/reference-patches.txt`, written at build time: patch names with sha256), writes to
+`pipeline_reference/` (datasets and `_components/` are not rewritten), runs the instrumentation on the *patched* sources
+(`/opt/treeWAS-reference/R`; the snp.sim hooks adapt to the patched code: per-edge lists of loci instead of a logical
+matrix) and records the patch list as `patches_applied` in every `meta.json`.  Same datasets, variants, seeds and code
+paths as the upstream run.
+
+**Only files that differ from upstream's are stored** (`meta.json` always): loaders search `pipeline_reference/<fixture>/`
+first and fall back to `pipeline/<fixture>/`.  Where upstream R fails (`error.json` in `pipeline/`: `monomorphic_cat`,
+`tiny3`) the reference directory has the full fixture set.
+
+Datasets added for the reference patches (inputs in `validation/datasets/`; both fixture sets exist, upstream's may be an
+`error.json`): `midpoint_order` (unrooted tree whose upstream `snp.sim` edge order is invalid), `same_na` (exactly 2 NAs in
+every locus), `monomorphic_cat` (categorical phenotype with constant loci and non-numeric locus names; upstream aborts),
+`multifurcating` (polytomies, no user `n.subs`: upstream's Fitch score is random), `tiny4` / `tiny3` (4 and 3 tips: the
+`sapply` shape quirk, a single internal edge); variants `small_binary/nsubs_single` (`n.subs = 3`: a one-class
+distribution), `categorical/terminal_only` (`test = "terminal"`: upstream's pairwise step needs a reconstruction),
+`continuous/ranked_input` (the phenotype ranked as in the vignette, for `phen_transform = rank`), `many_subs/forced_nsubs`
+is now fully comparable (per-locus replacement, repeated hits flip repeatedly).
+
+Parity of the Rust port (`tests/pipeline_fixtures.rs`, `tests/simulate_fixtures.rs`): `Mode::ReferenceR` ⇔
+`pipeline_reference` (bit-identical scores with the 80-bit sum emulation, except reconstruction-based scores of continuous
+phenotypes, see `fast_anc`), `Mode::UpstreamR` ⇔ `pipeline` (and reproduces the upstream failures).  `Mode::Native` has its
+own random generator: it is validated with the draws of ReferenceR injected (`treewas_with_simulation`) and by
+Kolmogorov-Smirnov comparison of its null score distributions.
