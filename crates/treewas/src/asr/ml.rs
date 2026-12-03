@@ -31,6 +31,12 @@
 //! `pos[max.col(prob)]`.  Sites whose tips are all identical keep the tip
 //! state at every node (`identical_sites`).
 //!
+//! # Underflow (deviation from R on huge trees)
+//!
+//! R never rescales, so on trees of ~1,500+ tips its likelihoods underflow to
+//! zero and the result is `NA`.  Here rows are rescaled by exact powers of
+//! two when they get small (see `rescale`); nothing changes where R is valid.
+//!
 //! # Tie breaking (deviation from R)
 //!
 //! `max.col` defaults to `ties.method = "random"`: a state counts as tied
@@ -148,6 +154,35 @@ fn p_entries(k: usize, t: f64) -> (f64, f64) {
     (diag, off)
 }
 
+/// Row maxima below this are scaled back up (see [`rescale`]).
+const RESCALE_BELOW: f64 = 1.0 / (1u128 << 100) as f64; // 2^-100
+/// Exact power-of-two scale factor.
+const RESCALE_BY: f64 = (1u128 << 100) as f64; // 2^100
+
+/// Guards a conditional-likelihood row against underflow.
+///
+/// R (`phangorn::LogLik2`) multiplies the messages without any scaling, so
+/// on trees with ~1,500+ tips the row underflows to exactly zero and the
+/// reconstruction becomes `NA`.  Here a row whose maximum falls below
+/// `2^-100` is multiplied by `2^100`, which is exact in binary floating
+/// point.  A common factor on `L_c` cancels in the top-down step
+/// `((D_p / (L_c P)) P) ∘ L_c` and in the final row normalisation, so the
+/// posteriors are unchanged; rows that never get small (every R fixture)
+/// are not touched at all, so they stay bit-identical to the unscaled
+/// computation (and to R).
+#[inline]
+fn rescale(row: &mut [f64]) {
+    let mut max = 0.0f64;
+    for &x in row.iter() {
+        max = max.max(x);
+    }
+    if max < RESCALE_BELOW && max > 0.0 {
+        for x in row.iter_mut() {
+            *x *= RESCALE_BY;
+        }
+    }
+}
+
 /// Compiled model for a fixed tree and number of states.
 struct MlModel {
     n_tips: usize,
@@ -240,6 +275,7 @@ impl MlModel {
                 for s in 0..k {
                     ws.l[p * k + s] *= if s == st { d } else { o };
                 }
+                rescale(&mut ws.l[p * k..(p + 1) * k]);
             } else {
                 for j in 0..k {
                     let mut acc = d * ws.l[c * k + j];
@@ -253,6 +289,7 @@ impl MlModel {
                 for j in 0..k {
                     ws.l[p * k + j] *= ws.t[j];
                 }
+                rescale(&mut ws.l[p * k..(p + 1) * k]);
             }
         }
         // top-down
