@@ -80,7 +80,7 @@ pub fn reconstruct_snps<'py>(
     Ok((
         arr.into_any(),
         node_names(&t),
-        treewas::newick::to_newick(&t) + ";",
+        treewas::newick::to_newick(&t),
     ))
 }
 

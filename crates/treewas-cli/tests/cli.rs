@@ -841,3 +841,13 @@ fn numeric_spellings_are_one_categorical_level() {
         );
     }
 }
+
+/// Finding 5: `tree.nwk` ends with a single `;`.
+#[test]
+fn tree_nwk_has_a_single_semicolon() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("o/");
+    cmd("small_binary", &out).assert().success();
+    let t = std::fs::read_to_string(out.join("tree.nwk")).unwrap();
+    assert!(t.trim_end().ends_with(';') && !t.contains(";;"), "{t}");
+}

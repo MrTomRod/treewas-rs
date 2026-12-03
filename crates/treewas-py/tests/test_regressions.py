@@ -48,3 +48,15 @@ def test_simulate_snps_seed_none_is_random_and_reported():
     # R modes draw an i32-sized seed
     r = treewas.simulate_snps(TREE8, 20, ns, mode="reference-r")
     assert 0 <= r.seed <= 2**31 - 1
+
+
+def test_returned_trees_have_a_single_semicolon(small_binary):
+    # finding 5
+    snps, phen, tree = small_binary
+    res = treewas.treewas(
+        snps.snps, phen, tree, sample_names=snps.sample_names, locus_names=snps.locus_names,
+        seed=1, n_snps_sim=100, tests=["terminal"],
+    )
+    assert res.tree.endswith(";") and ";;" not in res.tree
+    rec = treewas.reconstruct_snps(snps.snps[:, :2], tree, sample_names=snps.sample_names)
+    assert rec.tree.endswith(";") and ";;" not in rec.tree

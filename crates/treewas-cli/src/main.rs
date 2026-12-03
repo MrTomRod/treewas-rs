@@ -747,7 +747,7 @@ fn run(a: RunArgs) -> Result<(), String> {
     optional(
         "tree.nwk",
         put("tree.nwk", &|p| {
-            std::fs::write(p, format!("{};\n", treewas::newick::to_newick(&res.tree)))
+            std::fs::write(p, format!("{}\n", treewas::newick::to_newick(&res.tree)))
                 .map_err(werr(p))
         }),
     );
