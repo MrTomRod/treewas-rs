@@ -1,0 +1,17 @@
+[package]
+name = "treewas-cli"
+description = "Command line interface for the treewas crate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "treewas"
+path = "src/main.rs"
+
+[dependencies]
+treewas = { path = "../treewas" }
+clap.workspace = true

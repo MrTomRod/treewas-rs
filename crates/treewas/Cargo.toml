@@ -1,0 +1,25 @@
+[package]
+name = "treewas"
+description = "Rust port of the treeWAS phylogenetic microbial GWAS algorithm (Collins & Didelot 2018)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+rayon.workspace = true
+csv.workspace = true
+flate2.workspace = true
+rand_mt.workspace = true
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true

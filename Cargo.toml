@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/treewas", "crates/treewas-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/thomasroder/treewas-rs"
+rust-version = "1.88"
+authors = ["Thomas Roder"]
+
+[workspace.dependencies]
+thiserror = "2"
+rayon = "1"
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+flate2 = "1"
+rand_mt = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

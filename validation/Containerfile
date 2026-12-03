@@ -1,0 +1,12 @@
+# Reference environment: Collins' R treeWAS, used to generate golden fixtures.
+# Build from the repository root:
+#   podman build -t treewas-ref -f validation/Containerfile .
+FROM docker.io/rocker/r-ver:4.5.2
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libpng-dev libxml2-dev libglpk-dev libgmp-dev libcurl4-openssl-dev libssl-dev \
+      libfontconfig1-dev libfreetype6-dev libjpeg-dev zlib1g-dev pandoc \
+    && rm -rf /var/lib/apt/lists/*
+RUN R -q -e 'install.packages(c("ape","adegenet","ade4","beeswarm","ggplot2","Hmisc","knitr","phangorn","phytools","png","rmarkdown","scales","jsonlite"))'
+COPY ref/treeWAS /opt/treeWAS
+RUN R CMD INSTALL --no-docs --no-build-vignettes /opt/treeWAS \
+    && R -q -e 'library(treeWAS); cat("treeWAS OK\n")'
