@@ -26,7 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      # pinned so a new Rust release cannot break CI through new lints; bump on purpose
+      - uses: dtolnay/rust-toolchain@1.100
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
