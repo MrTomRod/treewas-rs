@@ -189,3 +189,22 @@ fn long_double_matches_sequential_extended_sum() {
         "{x} vs {y}"
     );
 }
+
+#[test]
+fn long_double_matches_c_x87() {
+    use std::io::Read;
+    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/rstats/long_double_vectors.txt.gz");
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(p).unwrap()).read_to_string(&mut text).unwrap();
+    let mut n = 0;
+    for l in text.lines() {
+        let (lhs, rhs) = l.split_once(" = ").unwrap();
+        let mut a = LongDouble::zero();
+        for h in lhs.split(' ').skip(1) {
+            a.add(f64::from_bits(u64::from_str_radix(h, 16).unwrap()));
+        }
+        assert_eq!(a.value().to_bits(), u64::from_str_radix(rhs, 16).unwrap(), "line {n}");
+        n += 1;
+    }
+    assert!(n >= 800);
+}

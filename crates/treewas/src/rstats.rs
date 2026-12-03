@@ -180,8 +180,7 @@ impl LongDouble {
         }
         let l = 128 - r.leading_zeros() as i32;
         let mut exp = big.exp - 62;
-        let m: u64;
-        if l > 64 {
+        let m: u64 = if l > 64 {
             let sh = (l - 64) as u32;
             let low = r & ((1u128 << sh) - 1);
             let mut q = r >> sh;
@@ -194,12 +193,12 @@ impl LongDouble {
                 }
             }
             exp += sh as i32;
-            m = q as u64;
+            q as u64
         } else {
             let sh = (64 - l) as u32;
             exp -= sh as i32;
-            m = (r << sh) as u64;
-        }
+            (r << sh) as u64
+        };
         *self = LongDouble {
             neg: big.neg,
             mant: m,
@@ -401,6 +400,17 @@ impl Ecdf {
         Ok(Ecdf { v, n })
     }
 
+    /// Build from an already sorted `NaN`-free sample (no re-sorting).
+    pub fn from_sorted(s: Sorted) -> Result<Ecdf> {
+        if s.v.is_empty() {
+            return Err(Error::InvalidArgument(
+                "'x' must have 1 or more non-missing values".into(),
+            ));
+        }
+        let n = s.v.len() as f64;
+        Ok(Ecdf { v: s.v, n })
+    }
+
     /// Number of non-missing observations.
     pub fn n(&self) -> usize {
         self.v.len()
@@ -415,6 +425,27 @@ impl Ecdf {
         // total_cmp orders -0 < +0; R treats them as equal: compare numerically.
         let cnt = self.v.partition_point(|&a| a <= q);
         cnt as f64 / self.n
+    }
+
+    /// `ecdf(x)(x_i)` for every sample point, in ascending sample order
+    /// (`#{x <= x_i} / n`; tied points share the value of the last tie).
+    pub fn at_sample_points(&self) -> Vec<f64> {
+        let nn = self.v.len();
+        let mut out = vec![0.0; nn];
+        // walk groups of ties from the top
+        let mut i = nn;
+        while i > 0 {
+            let mut j = i;
+            while j > 0 && self.v[j - 1] == self.v[i - 1] {
+                j -= 1;
+            }
+            let val = i as f64 / self.n;
+            for o in &mut out[j..i] {
+                *o = val;
+            }
+            i = j;
+        }
+        out
     }
 
     /// `1 - ecdf(x)(q)` for every element of `q` (parallel).
@@ -538,7 +569,13 @@ pub fn p_adjust_bh(p: &[f64], n: usize) -> Result<Vec<f64>> {
     if n <= 1 {
         return Ok(p.to_vec());
     }
-    let o = order_decreasing(p);
+    // Inputs are usually already sorted decreasing (treeWAS sorts them first):
+    // `order()` is then the identity (stable ties) and the sort can be skipped.
+    let o: Vec<usize> = if p.windows(2).all(|w| w[0] >= w[1]) {
+        (0..lp).collect()
+    } else {
+        order_decreasing(p)
+    };
     let mut out = vec![0.0; lp];
     let mut cm = f64::INFINITY;
     for (k, &oi) in o.iter().enumerate() {
