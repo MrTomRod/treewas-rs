@@ -442,3 +442,39 @@ fn pipeline_scores_bit_identical_in_r80_mode() {
     }
     assert!(diff.is_empty());
 }
+
+/// The matrices returned with `keep_simulated` / `keep_reconstruction` (which
+/// the streaming engine builds chunk by chunk) equal R's stored matrices.
+#[test]
+fn pipeline_kept_matrices_match_fixtures() {
+    for case in CASES.iter().filter(|c| c.dataset != "example" && c.parity != Parity::Partial) {
+        let mut l = load(case, true);
+        l.opts.keep_simulated = true;
+        l.opts.keep_reconstruction = true;
+        let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
+        let fx = fixtures_root().join(case.fixture);
+        let want_sim = read_tsv_matrix(&fx.join("sim/snps_sim.tsv.gz")).unwrap();
+        let want_sim = want_sim.select_rows_by_label(res.tree.tip_label.as_slice()).unwrap();
+        let got_sim = res.snps_sim.as_ref().unwrap();
+        assert_eq!(got_sim.as_slice(), want_sim.as_slice(), "{}: simulated tips", case.fixture);
+        let check = |what: &str, got: &treewas::asr::RecMatrix, path: &str| {
+            let Some(want) = read_tsv_geno(&fx.join(path)) else {
+                return;
+            };
+            let w: Vec<f64> = match want {
+                Geno::Bin(m) => m.as_slice().iter().map(|&v| if v == 2 { f64::NAN } else { v as f64 }).collect(),
+                Geno::Frac { data, .. } => data,
+            };
+            assert_eq!(got.data.len(), w.len(), "{} {what}", case.fixture);
+            for (k, (&g, &x)) in got.data.iter().zip(&w).enumerate() {
+                assert!(
+                    (g.is_nan() && x.is_nan()) || (g - x).abs() <= 1e-15,
+                    "{} {what} #{k}: {g} vs {x}",
+                    case.fixture
+                );
+            }
+        };
+        check("snps_rec", res.snps_rec.as_ref().unwrap(), "snps_rec.tsv.gz");
+        check("snps_sim_rec", res.snps_sim_rec.as_ref().unwrap(), "sim/snps_sim_rec.tsv.gz");
+    }
+}
