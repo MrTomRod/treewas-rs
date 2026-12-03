@@ -13,7 +13,16 @@ reference R statistically and through its downstream computations (see `FIXTURES
 
 ## Build the images
 
-From the repository root (needs the gitignored `ref/treeWAS` clone and `ref/vendor-src/phangorn_2.12.1.tar.gz`):
+The build copies two untracked inputs from `ref/` (gitignored), which must exist first:
+
+```sh
+mkdir -p ref/vendor-src
+git clone https://github.com/caitiecollins/treeWAS ref/treeWAS && git -C ref/treeWAS checkout f44fe94   # upstream treeWAS 1.0
+curl -L -o ref/vendor-src/phangorn_2.12.1.tar.gz https://cran.r-project.org/src/contrib/Archive/phangorn/phangorn_2.12.1.tar.gz
+```
+
+(The other sources in `ref/vendor-src/`, ape, phytools and R itself, are only for reading the R code, not for the build.)
+From the repository root:
 
 ```sh
 podman build -t treewas-ref       -f validation/Containerfile .            # upstream R
@@ -42,8 +51,22 @@ only reads them.  After a reference run remove the files that are byte-identical
 
 ## Differential testing
 
-`validation/differential_test.sh N` runs N random datasets through both images and the Rust CLI and prints a summary table
-(needs podman; not part of `cargo test`), see the script header.
+```sh
+cargo build --release -p treewas-cli
+validation/differential_test.sh 280 [workdir]     # N random datasets (default 140), workdir default scratch/differential
+python3 validation/differential/compare.py scratch/differential/all      # re-evaluate existing results only (seconds)
+```
+
+Needs podman, both images, python3 and the release binary; not part of `cargo test`. For each of seven profiles
+(`binary`, `binaryL`, `unrooted`, `multi`, `cont`, `cat`, `mixed`) `differential/gen_and_run.R` generates N/7 random datasets
+deterministically (seeded by case number and profile) and runs R on them: `r_upstream.json` from the upstream image,
+`r_reference.json` from the reference image, with the same inputs. `differential/compare.py` then runs the Rust CLI in
+`upstream-r`, `reference-r` and `native` mode (seed 1; Rust computes its own `n.subs`, which must equal R's. Only for `upstream-r`
+on multifurcating trees, where upstream R's Fitch count is random, the `n.subs` that R drew is passed to Rust) and prints, per profile, how many cases are `identical` (every score, p-value,
+threshold, significant set, combined set and `n.subs` equal to a relative 1e-9), `p-ties` (all equal except p-values at tied
+scores), `mismatch`, `both-error`, `R-only-error` and `Rust-only-error`, followed by the statistical comparison of `native`
+with reference R (significant sets, threshold ratio) and the list of non-identical cases. The 280-case result is in the
+top-level README.
 
 ## Rust tests
 
@@ -53,3 +76,5 @@ only reads them.  After a reference run remove the files that are byte-identical
 | `tests/simulate_fixtures.rs` | the null simulation: root genomes, `n.mts`, edges, redraws, matrices: upstream *and* reference fixtures |
 | `tests/pipeline_fixtures.rs` | the whole driver, every stage, for `ReferenceR` and `UpstreamR`; Native with injected draws; Native null vs reference null (KS) |
 | `tests/asr_*.rs`, `tests/scores_*.rs`, `tests/significance_fixtures.rs`, `tests/rstats_fixtures.rs` | the building blocks against upstream fixtures |
+| `tests/pipeline_api.rs`, `tests/simulate_cases.rs`, `crates/treewas-cli/tests/cli.rs`, `crates/treewas-py/tests/` | the public API, hand-made simulation cases (invariants, no R reference), CLI behaviour and output files, Python layer |
+| `tests/simulate_bench.rs` (ignored) | timing of the null simulation |
