@@ -33,6 +33,11 @@ use crate::error::{Error, Result};
 
 mod midpoint;
 
+#[cfg(test)]
+mod equiv_tests;
+#[cfg(test)]
+mod legacy;
+
 /// Marker for "node has no parent" in [`Tree::parents`].
 pub const NO_PARENT: u32 = u32::MAX;
 
@@ -460,17 +465,27 @@ impl Tree {
         if tab[n..].iter().all(|&t| t > 1) {
             return Ok(());
         }
-        // strip single-child nodes from the top
+        // strip single-child nodes from the top (the first remaining row
+        // with parent `root` is the first original row with that parent,
+        // since removed rows all have earlier roots as parents)
+        let mut first_row = vec![usize::MAX; total];
+        for (i, &p) in e1.iter().enumerate().rev() {
+            first_row[p] = i;
+        }
         let mut root = n;
+        let mut removed = vec![false; e1.len()];
+        let mut any_removed = false;
         while tab[root] == 1 {
-            let i = e1
-                .iter()
-                .position(|&p| p == root)
-                .ok_or_else(|| Error::InvalidTree("inconsistent root".into()))?;
+            let i = first_row[root];
+            if i == usize::MAX {
+                return Err(Error::InvalidTree("inconsistent root".into()));
+            }
             root = e2[i];
-            el.remove(i);
-            e1.remove(i);
-            e2.remove(i);
+            removed[i] = true;
+            any_removed = true;
+        }
+        if any_removed {
+            retain_rows(&mut e1, &mut e2, &mut el, &removed);
         }
         let mut tab2 = vec![0usize; total];
         for &p in &e1 {
@@ -478,30 +493,35 @@ impl Tree {
         }
         let singles: Vec<usize> = (0..total).filter(|&v| tab2[v] == 1).collect();
         if !singles.is_empty() {
-            let mut ii: Vec<usize> = singles
-                .iter()
-                .map(|&s| e1.iter().position(|&p| p == s).unwrap_or(usize::MAX))
-                .collect();
+            let mut first_row = vec![usize::MAX; total];
+            for (i, &p) in e1.iter().enumerate().rev() {
+                first_row[p] = i;
+            }
+            let mut row_of_child = vec![usize::MAX; total];
+            for (i, &c) in e2.iter().enumerate() {
+                row_of_child[c] = i;
+            }
+            let mut ii: Vec<usize> = singles.iter().map(|&s| first_row[s]).collect();
             ii.sort_unstable_by(|a, b| b.cmp(a));
             let mut jj = Vec::with_capacity(ii.len());
             for &i in &ii {
                 let node = e1[i];
-                jj.push(
-                    e2.iter()
-                        .position(|&c| c == node)
-                        .ok_or_else(|| Error::InvalidTree("singleton without parent".into()))?,
-                );
+                let j = row_of_child[node];
+                if j == usize::MAX {
+                    return Err(Error::InvalidTree("singleton without parent".into()));
+                }
+                jj.push(j);
             }
             for k in 0..singles.len() {
                 e2[jj[k]] = e2[ii[k]];
                 el[jj[k]] += el[ii[k]];
             }
-            // remove rows ii (descending order keeps indices valid)
+            // remove rows ii
+            let mut removed = vec![false; e1.len()];
             for &i in &ii {
-                e1.remove(i);
-                e2.remove(i);
-                el.remove(i);
+                removed[i] = true;
             }
+            retain_rows(&mut e1, &mut e2, &mut el, &removed);
         }
         let n_node = e1.len() + 1 - n;
         // `oldnodes <- unique(e1)`
@@ -584,29 +604,41 @@ impl Tree {
         let e1: Vec<usize> = phy.edge.iter().map(|e| e[0] as usize).collect();
         let e2: Vec<usize> = phy.edge.iter().map(|e| e[1] as usize).collect();
         let mut keep = vec![true; nedge];
+        let mut row_of_child = vec![usize::MAX; old_total];
+        for (i, &c) in e2.iter().enumerate() {
+            row_of_child[c] = i;
+        }
         // `keep[match(tip, edge2)] <- FALSE`
         for &t in &tip {
-            if let Some(i) = e2.iter().position(|&c| c == t) {
+            let i = row_of_child[t];
+            if i != usize::MAX {
                 keep[i] = false;
             }
         }
         // trim.internal: drop internal edges without remaining descendants
-        loop {
-            let mut is_parent = vec![false; old_total];
-            for i in 0..nedge {
-                if keep[i] {
-                    is_parent[e1[i]] = true;
-                }
+        // (fixpoint of "internal child that is not a parent of a kept edge",
+        // computed with a worklist instead of repeated full scans)
+        let mut kept_children = vec![0u32; old_total];
+        for i in 0..nedge {
+            if keep[i] {
+                kept_children[e1[i]] += 1;
             }
-            let mut changed = false;
-            for i in 0..nedge {
-                if keep[i] && e2[i] >= n && !is_parent[e2[i]] {
-                    keep[i] = false;
-                    changed = true;
-                }
+        }
+        let mut work: Vec<usize> = (0..nedge)
+            .filter(|&i| keep[i] && e2[i] >= n && kept_children[e2[i]] == 0)
+            .collect();
+        while let Some(i) = work.pop() {
+            if !keep[i] {
+                continue;
             }
-            if !changed {
-                break;
+            keep[i] = false;
+            let p = e1[i];
+            kept_children[p] -= 1;
+            if kept_children[p] == 0 && p >= n && p != n {
+                let r = row_of_child[p];
+                if r != usize::MAX && keep[r] {
+                    work.push(r);
+                }
             }
         }
         let mut edge: Vec<[usize; 2]> = Vec::new();
@@ -803,9 +835,157 @@ pub(crate) fn reorder_rcpp(
     out
 }
 
-/// Literal port of `neworder_pruningwise` (ape `reorder_phylo.c`).
+/// Remove the rows flagged in `removed` from the three parallel vectors
+/// (stable, `O(len)`).
+fn retain_rows(e1: &mut Vec<usize>, e2: &mut Vec<usize>, el: &mut Vec<f64>, removed: &[bool]) {
+    let mut w = 0;
+    for r in 0..e1.len() {
+        if !removed[r] {
+            e1[w] = e1[r];
+            e2[w] = e2[r];
+            el[w] = el[r];
+            w += 1;
+        }
+    }
+    e1.truncate(w);
+    e2.truncate(w);
+    el.truncate(w);
+}
+
+#[cfg(test)]
+static PRUNINGWISE_FALLBACKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `neworder_pruningwise` (ape `reorder_phylo.c`) in `O(N log N)`.
 /// Expects `edge` in cladewise order.  Returns 0-based row indices.
+///
+/// The C code repeatedly sweeps all rows; a sweep handles every node whose
+/// child edges are all "ready" and form one consecutive run among the ready
+/// rows (for a valid cladewise tree they always do, because the rows between
+/// two child edges of a node belong to already finished subtrees).  This
+/// implementation processes exactly those nodes sweep by sweep, in the order
+/// of their last child row, without rescanning.  The C code also carries its
+/// run counter across sweeps, which would matter only if the first ready row
+/// of a sweep had the same parent as the last, incomplete, run of the previous
+/// sweep; that situation (and any stall) is detected and handed to
+/// [`neworder_pruningwise_literal`], so the result is identical in all cases.
 pub(crate) fn neworder_pruningwise(edge: &[[u32; 2]], ntip: usize, nnode: usize) -> Vec<usize> {
+    use std::collections::BTreeSet;
+    let fallback = || {
+        #[cfg(test)]
+        PRUNINGWISE_FALLBACKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        neworder_pruningwise_literal(edge, ntip, nnode)
+    };
+    let nedge = edge.len();
+    let total = ntip + nnode;
+    let mut deg = vec![0usize; total];
+    for e in edge {
+        deg[e[0] as usize] += 1;
+    }
+    // child-edge rows per parent (CSR), ascending; in-edge row per node
+    let mut start = vec![0usize; total + 1];
+    for v in 0..total {
+        start[v + 1] = start[v] + deg[v];
+    }
+    let mut fill = start.clone();
+    let mut kids = vec![0usize; nedge];
+    let mut in_row = vec![usize::MAX; total];
+    for (i, e) in edge.iter().enumerate() {
+        let p = e[0] as usize;
+        kids[fill[p]] = i;
+        fill[p] += 1;
+        in_row[e[1] as usize] = i;
+    }
+    let mut ready = vec![false; nedge];
+    let mut ready_set: BTreeSet<usize> = BTreeSet::new();
+    let mut cnt = vec![0usize; total];
+    for (i, e) in edge.iter().enumerate() {
+        if (e[1] as usize) < ntip {
+            ready[i] = true;
+            ready_set.insert(i);
+            cnt[e[0] as usize] += 1;
+        }
+    }
+    let mut cands: Vec<usize> = (ntip..total)
+        .filter(|&v| deg[v] > 0 && cnt[v] == deg[v])
+        .collect();
+    let mut neworder = vec![0usize; nedge];
+    let mut next_i = 0usize;
+    let limit = nedge as isize - deg[ntip] as isize;
+    // carried (node, n) of the C code after the previous sweep
+    let mut carry: Option<(usize, usize)> = None;
+    while (next_i as isize) < limit {
+        if cands.is_empty() {
+            return fallback();
+        }
+        let (Some(&first), Some(&last)) = (ready_set.first(), ready_set.last()) else {
+            return fallback();
+        };
+        // leading run of the sweep: the C code would continue counting the
+        // carried run of the previous sweep if it belongs to the same node
+        let fp = edge[first][0] as usize;
+        let lead = ready_set
+            .iter()
+            .take_while(|&&r| edge[r][0] as usize == fp)
+            .count();
+        let carried = match carry {
+            Some((v, k)) if v == fp => {
+                if k + lead >= deg[v] {
+                    return fallback();
+                }
+                k
+            }
+            _ => 0,
+        };
+        // trailing run of the sweep (carried to the next sweep unless complete)
+        let lp = edge[last][0] as usize;
+        let mut run = 0usize;
+        for &r in ready_set.iter().rev() {
+            if edge[r][0] as usize != lp {
+                break;
+            }
+            run += 1;
+        }
+        if lead == ready_set.len() {
+            run += carried; // a single run spans the whole sweep
+        }
+        carry = if run == deg[lp] { None } else { Some((lp, run)) };
+        // nodes completing in this sweep, in order of their last child row
+        cands.sort_unstable_by_key(|&v| kids[start[v + 1] - 1]);
+        let this_sweep = std::mem::take(&mut cands);
+        for v in this_sweep {
+            for &j in &kids[start[v]..start[v + 1]] {
+                neworder[next_i] = j;
+                next_i += 1;
+                ready[j] = false;
+                ready_set.remove(&j);
+            }
+            let r = in_row[v];
+            if r != usize::MAX {
+                ready[r] = true;
+                ready_set.insert(r);
+                let p = edge[r][0] as usize;
+                cnt[p] += 1;
+                if cnt[p] == deg[p] {
+                    cands.push(p);
+                }
+            }
+        }
+    }
+    for (i, _) in ready.iter().enumerate().filter(|(_, r)| **r) {
+        neworder[next_i] = i;
+        next_i += 1;
+    }
+    neworder
+}
+
+/// Literal port of `neworder_pruningwise` (ape `reorder_phylo.c`), `O(N^2)`
+/// on deep trees.  Kept as the fallback of [`neworder_pruningwise`] and as the
+/// reference implementation for its tests.
+pub(crate) fn neworder_pruningwise_literal(
+    edge: &[[u32; 2]],
+    ntip: usize,
+    nnode: usize,
+) -> Vec<usize> {
     let nedge = edge.len();
     let edge1: Vec<usize> = edge.iter().map(|e| e[0] as usize).collect();
     let edge2: Vec<usize> = edge.iter().map(|e| e[1] as usize).collect();
