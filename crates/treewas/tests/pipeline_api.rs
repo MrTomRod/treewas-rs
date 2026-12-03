@@ -222,3 +222,66 @@ fn strict_logical_input_coerces_real_loci_like_simulated_ones() {
         a.tests[1].corr_dat != b.tests[1].corr_dat || a.tests[2].corr_dat != b.tests[2].corr_dat
     );
 }
+
+#[test]
+fn native_results_do_not_depend_on_the_thread_count() {
+    let (s, p, t) = load("small_na");
+    let o = |threads| TreeWasOptions {
+        mode: Mode::Native,
+        seed: Some(99),
+        threads: Some(threads),
+        ..Default::default()
+    };
+    let a = treewas(s.clone(), p.clone(), t.clone(), &o(1)).unwrap();
+    let b = treewas(s, p, t, &o(7)).unwrap();
+    for (x, y) in a.tests.iter().zip(&b.tests) {
+        assert_eq!(x.corr_sim, y.corr_sim);
+        assert_eq!(x.p_vals, y.p_vals);
+        assert_eq!(x.threshold, y.threshold);
+    }
+    assert_eq!(a.seed, 99);
+}
+
+#[test]
+fn r_modes_need_an_i32_seed_native_takes_any_u64() {
+    let (s, p, t) = load("small_binary");
+    let big = 1u64 << 40;
+    let r = TreeWasOptions {
+        mode: Mode::ReferenceR,
+        seed: Some(big),
+        ..Default::default()
+    };
+    assert!(treewas(s.clone(), p.clone(), t.clone(), &r).is_err());
+    let n = TreeWasOptions {
+        seed: Some(big),
+        tests: vec![Test::Terminal],
+        ..Default::default()
+    };
+    assert_eq!(treewas(s, p, t, &n).unwrap().seed, big);
+}
+
+#[test]
+fn monte_carlo_p_values_never_zero_and_ties_use_a_tolerance() {
+    use treewas::significance::{PValueKind, SigOptions, get_sig_snps};
+    // null scores with a tie that differs in the last bits
+    let sim: Vec<f64> = (0..200)
+        .map(|i| if i < 10 { 0.5 + (i as f64) * 1e-16 } else { (i % 50) as f64 / 100.0 })
+        .collect();
+    let dat = [0.5, 0.9, 0.25];
+    let names: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+    let mc = SigOptions {
+        pvalue: PValueKind::MonteCarlo,
+        p_value: 0.5,
+        ..Default::default()
+    };
+    let r = get_sig_snps(&dat, &sim, &names, &mc).unwrap();
+    // 0.5 ties with the 10 near-0.5 values (all counted, whatever their last bit) plus the
+    // genuinely larger ones
+    let ge = sim.iter().filter(|&&v| v >= 0.5 - 1e-10 * 0.5).count();
+    assert!((r.p_vals[0] - (1 + ge) as f64 / 201.0).abs() < 1e-15);
+    assert!(r.p_vals[1] > 0.0 && (r.p_vals[1] - 1.0 / 201.0).abs() < 1e-15, "{:?}", r.p_vals);
+    assert_eq!(r.min_p, 1.0 / 201.0);
+    // R's definition can report exactly 0
+    let rr = get_sig_snps(&dat, &sim, &names, &SigOptions::default()).unwrap();
+    assert_eq!(rr.p_vals[1], 0.0);
+}

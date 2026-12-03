@@ -822,3 +822,193 @@ fn pipeline_kept_matrices_match_fixtures() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Native mode
+// ---------------------------------------------------------------------------
+
+/// Same simulated loci, different mode: the draws of `ReferenceR` are fed
+/// through the Native downstream computations (plain summation, Monte-Carlo
+/// p-values).  Every score, threshold and significant set must equal reference
+/// R's (to floating-point tolerance), and the p-values must be the documented
+/// Monte-Carlo p-values of reference R's null scores.
+#[test]
+fn native_downstream_equals_reference_r_given_the_same_draws() {
+    for case in CASES.iter().filter(|c| c.up != Up::Partial) {
+        let lr = load(case, Mode::ReferenceR);
+        let reference = treewas(lr.snps, lr.phen, lr.tree, &lr.opts).unwrap();
+        let mut ln = load(case, Mode::Native);
+        ln.opts.seed = Some(1);
+        let native = treewas_with_simulation(
+            ln.snps,
+            ln.phen,
+            ln.tree,
+            &ln.opts,
+            reference.simulation.clone(),
+        )
+        .unwrap();
+        let mut rep = Report::default();
+        let sig = Fx::new(case, true).json("sig.json");
+        for (n, r) in native.tests.iter().zip(&reference.tests) {
+            let w = format!("{} {}", case.fixture, n.test.name());
+            rep.vec(&format!("{w} corr_dat"), &n.corr_dat, &r.corr_dat, 1e-11);
+            rep.vec(&format!("{w} corr_sim"), &n.corr_sim, &r.corr_sim, 1e-11);
+            rep.vec(&format!("{w} threshold"), &[n.threshold], &[r.threshold], 1e-11);
+            let names = |t: &TestResult| t.sig.as_ref().map(|s| s.names.clone()).unwrap_or_default();
+            rep.eq(&format!("{w} significant set"), names(n), names(r));
+            // Monte-Carlo p-values from the null scores
+            let scale = r.corr_sim.iter().fold(0.0f64, |m, v| if v.is_nan() { m } else { m.max(v.abs()) });
+            let tol = 1e-10 * scale;
+            let nn = r.corr_sim.iter().filter(|v| !v.is_nan()).count() as f64;
+            for (j, &d) in r.corr_dat.iter().enumerate() {
+                let want = if d.is_nan() {
+                    f64::NAN
+                } else {
+                    let ge = r.corr_sim.iter().filter(|v| !v.is_nan() && v.abs() >= d.abs() - tol).count();
+                    (1 + ge) as f64 / (nn + 1.0)
+                };
+                let got = n.p_vals[j];
+                assert!(
+                    (got.is_nan() && want.is_nan()) || (got - want).abs() < 1e-12,
+                    "{w} p-value of locus {j}: {got} vs {want}"
+                );
+                assert!(got.is_nan() || got > 0.0, "{w}: Monte-Carlo p-values are never 0");
+            }
+            let _ = &sig;
+        }
+        assert_eq!(native.combined, reference.combined, "{} combined", case.fixture);
+        assert!(rep.0.is_empty(), "{}: {:?}", case.fixture, rep.0);
+    }
+}
+
+fn ks_two_sample(a: &mut [f64], b: &mut [f64]) -> f64 {
+    a.sort_by(|x, y| x.total_cmp(y));
+    b.sort_by(|x, y| x.total_cmp(y));
+    let (na, nb) = (a.len() as f64, b.len() as f64);
+    let mut d = 0.0f64;
+    let mut vals: Vec<f64> = a.iter().chain(b.iter()).copied().collect();
+    vals.sort_by(|x, y| x.total_cmp(y));
+    vals.dedup();
+    for v in vals {
+        let fa = a.partition_point(|&x| x <= v) as f64 / na;
+        let fb = b.partition_point(|&x| x <= v) as f64 / nb;
+        d = d.max((fa - fb).abs());
+    }
+    d
+}
+
+/// The Native generator's null score distributions are statistically
+/// indistinguishable from ReferenceR's (two-sample Kolmogorov-Smirnov test of
+/// the pooled |null scores| over fixed seeds, alpha = 0.001), and the
+/// thresholds agree within their Monte-Carlo spread.
+fn native_null_matches_reference(datasets: &[&str], seeds: u64) {
+    for &ds in datasets {
+        let case = CASES.iter().find(|c| c.fixture == ds).unwrap();
+        let mut pooled: Vec<(Vec<f64>, Vec<f64>)> = vec![(vec![], vec![]); 3];
+        let mut thr: Vec<(Vec<f64>, Vec<f64>)> = vec![(vec![], vec![]); 3];
+        for seed in 1..=seeds {
+            for mode in [Mode::ReferenceR, Mode::Native] {
+                let mut l = load(case, mode);
+                l.opts.seed = Some(seed);
+                l.opts.pairwise = false;
+                let r = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
+                for (k, t) in r.tests.iter().enumerate() {
+                    let v = t.corr_sim.iter().filter(|x| !x.is_nan()).map(|x| x.abs());
+                    if mode == Mode::ReferenceR {
+                        pooled[k].0.extend(v);
+                        thr[k].0.push(t.threshold);
+                    } else {
+                        pooled[k].1.extend(v);
+                        thr[k].1.push(t.threshold);
+                    }
+                }
+            }
+        }
+        for k in 0..3 {
+            let (mut a, mut b) = (pooled[k].0.clone(), pooled[k].1.clone());
+            let crit = 1.95 * ((a.len() + b.len()) as f64 / (a.len() * b.len()) as f64).sqrt();
+            let d = ks_two_sample(&mut a, &mut b);
+            eprintln!("{ds} test {k}: KS D = {d:.5} (critical {crit:.5}); n = {}", a.len());
+            assert!(d < crit, "{ds}: native null differs from reference R's (D = {d}, crit {crit})");
+            // thresholds: means within 3 standard errors of the difference
+            let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+            let var = |v: &[f64]| {
+                let m = mean(v);
+                v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() as f64 - 1.0)
+            };
+            let (ta, tb) = (&thr[k].0, &thr[k].1);
+            let se = (var(ta) / ta.len() as f64 + var(tb) / tb.len() as f64).sqrt().max(1e-9);
+            let z = (mean(ta) - mean(tb)).abs() / se;
+            eprintln!("   thresholds: reference {:.4}, native {:.4}, z = {z:.2}", mean(ta), mean(tb));
+            assert!(z < 4.0 || (mean(ta) - mean(tb)).abs() < 1e-9 || se <= 1e-9, "{ds}: threshold z = {z}");
+        }
+    }
+}
+
+#[test]
+fn native_null_distribution_matches_reference_r() {
+    native_null_matches_reference(&["small_binary", "small_na", "continuous", "midpoint_order"], 12);
+}
+
+/// Heavier version (more seeds, the `example` dataset): `cargo test --release
+/// -- --ignored native_null`.
+#[test]
+#[ignore]
+fn native_null_distribution_matches_reference_r_many_seeds() {
+    native_null_matches_reference(&["example", "unrooted_multi", "categorical"], 40);
+}
+
+/// Size of the difference between reference R and upstream R on every dataset
+/// (both validated against their fixtures above): loci whose scores change,
+/// the largest change, thresholds and significant sets.  Prints a table with
+/// `--nocapture`.
+#[test]
+fn pipeline_impact_of_the_reference_patches() {
+    eprintln!(
+        "{:36} {:12} {:>13} {:>8} {:>14} {:>8} {:>17} {:>8}",
+        "case", "test", "real changed", "max|d|", "null changed", "max|d|", "threshold up->ref", "sig same"
+    );
+    for case in CASES.iter().filter(|c| c.up == Up::Exact) {
+        let run = |mode| {
+            let l = load(case, mode);
+            treewas(l.snps, l.phen, l.tree, &l.opts).unwrap()
+        };
+        let (rf, up) = (run(Mode::ReferenceR), run(Mode::UpstreamR));
+        for (a, b) in rf.tests.iter().zip(&up.tests) {
+            let d = |x: &[f64], y: &[f64]| {
+                let (mut n, mut m) = (0usize, 0.0f64);
+                for (&u, &v) in x.iter().zip(y) {
+                    let dd = (u - v).abs();
+                    if dd > 1e-12 {
+                        n += 1;
+                        m = m.max(dd);
+                    }
+                }
+                (n, m)
+            };
+            let (nr, mr) = d(&a.corr_dat, &b.corr_dat);
+            let (ns, ms) = d(&a.corr_sim, &b.corr_sim);
+            let names = |t: &TestResult| {
+                let mut v = t.sig.as_ref().map(|s| s.names.clone()).unwrap_or_default();
+                v.sort();
+                v
+            };
+            eprintln!(
+                "{:36} {:12} {:>5}/{:<7} {:>8.4} {:>6}/{:<7} {:>8.4} {:>8.4}->{:<8.4} {:>8} (n_sig {} -> {})",
+                case.fixture,
+                a.test.name(),
+                nr,
+                a.corr_dat.len(),
+                mr,
+                ns,
+                a.corr_sim.len(),
+                ms,
+                b.threshold,
+                a.threshold,
+                names(a) == names(b),
+                names(b).len(),
+                names(a).len()
+            );
+        }
+    }
+}
