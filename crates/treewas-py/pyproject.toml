@@ -1,0 +1,37 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "treewas"
+dynamic = ["version"]
+description = "Phylogenetic GWAS for microbial genomes: a Rust port of treeWAS (Collins & Didelot 2018)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Thomas Roder" }]
+keywords = ["gwas", "phylogenetics", "bacteria", "treewas"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Typing :: Typed",
+]
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+pandas = ["pandas>=1.5"]
+
+[dependency-groups]
+dev = ["maturin>=1.7,<2", "pytest>=8", "pandas>=2"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "treewas._treewas"
+# libpython is only left unlinked when building the extension for Python
+# (`cargo build --workspace` on the host must still link test binaries).
+features = ["extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
