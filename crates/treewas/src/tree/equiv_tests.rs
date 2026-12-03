@@ -526,6 +526,22 @@ fn deep_tree_support_labels_is_linear_and_correct() {
     let t = gen_tree(&mut r, n, sh);
     let m = midpoint(&t).unwrap();
     assert_eq!(m.n_tips, n);
-    assert!(m.node_label.is_some());
+    let ml = m.node_label.as_ref().unwrap();
+    let tl = t.node_label.as_ref().unwrap();
+    // Re-rooting keeps every split, so every internal node of `m` carries a
+    // label of `t` (none is "NA"), and at most the label of the one edge that
+    // got the new root on it is missing from `m`.
+    assert!(ml.iter().all(|l| l != "NA"));
+    let mut count = std::collections::HashMap::<&str, i64>::new();
+    for l in tl {
+        *count.entry(l.as_str()).or_default() += 1;
+    }
+    for l in ml {
+        *count.entry(l.as_str()).or_default() -= 1;
+    }
+    let missing: i64 = count.values().filter(|&&c| c > 0).sum();
+    let extra: i64 = count.values().filter(|&&c| c < 0).map(|c| -c).sum();
+    assert!(missing <= 1, "{missing} labels of the input were lost");
+    assert!(extra <= 2, "{extra} labels appeared out of nowhere");
     let _ = NO_PARENT;
 }

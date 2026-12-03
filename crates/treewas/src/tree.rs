@@ -86,6 +86,10 @@ impl Tree {
     /// `n_tips`, that every other node has exactly one parent and that the
     /// graph is connected.  Singleton (one-child) nodes are allowed here
     /// because intermediate results of ape algorithms contain them.
+    ///
+    /// The `order` tag is **not** verified against the edge matrix: it must
+    /// be truthful (e.g. `Order::Cladewise` only for edges in cladewise
+    /// order); algorithms rely on it.
     pub fn new(
         n_tips: usize,
         edge: Vec<[u32; 2]>,
