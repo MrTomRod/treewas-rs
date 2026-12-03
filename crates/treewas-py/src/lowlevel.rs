@@ -137,8 +137,9 @@ pub fn reconstruct_phenotype<'py>(
 /// Null simulation of `n_snps` loci along the tree.  `n_subs` is a
 /// distribution ((names, counts), or a number = one class); `poisson_mean`
 /// draws the substitutions per locus from a Poisson distribution instead.
+#[allow(clippy::too_many_arguments)]
 #[pyfunction]
-#[pyo3(signature = (tree, n_snps, n_subs=None, seed=None, mode="native".to_string(), poisson_mean=None))]
+#[pyo3(signature = (tree, n_snps, n_subs=None, seed=None, mode="native".to_string(), poisson_mean=None, poly_threshold=0.01))]
 pub fn simulate_snps<'py>(
     py: Python<'py>,
     tree: &str,
@@ -147,6 +148,7 @@ pub fn simulate_snps<'py>(
     seed: Option<u64>,
     mode: String,
     poisson_mean: Option<f64>,
+    poly_threshold: f64,
 ) -> PyResult<(Bound<'py, PyAny>, Vec<String>)> {
     let t = prepared_tree(tree)?;
     let ns = match (n_subs, poisson_mean) {
@@ -159,6 +161,7 @@ pub fn simulate_snps<'py>(
     let seed = seed.unwrap_or(1);
     let opts = SimOptions {
         strict_r_edge_order: mode.is_upstream(),
+        poly_threshold,
         ..Default::default()
     };
     let plan = || {

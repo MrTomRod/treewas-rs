@@ -186,6 +186,7 @@ def treewas(
     keep_pairwise_null: bool = False,
     sum_mode: Optional[str] = None,
     threads: Optional[int] = None,
+    poly_threshold: float = 0.01,
 ) -> TreeWasResult:
     """Run treeWAS (Collins & Didelot 2018) on a genotype matrix, a phenotype
     and a phylogenetic tree.
@@ -266,6 +267,12 @@ def treewas(
         default ``"fast"`` in native mode, ``"r80"`` in the R modes.
     threads
         Number of threads (default: all cores).
+    poly_threshold
+        Minimum minor-allele frequency of simulated null loci, in ``[0, 0.5)``
+        (default ``0.01``, R's hardcoded ``polyThres``).  Simulated loci need
+        at least ``max(1, n_tips * poly_threshold)`` copies of each allele;
+        ``0.0`` disables the frequency cutoff while still requiring every
+        simulated locus to be polymorphic.
 
     Returns
     -------
@@ -314,6 +321,7 @@ def treewas(
         keep_pairwise_null=keep_pairwise_null,
         sum_mode=sum_mode,
         threads=threads,
+        poly_threshold=poly_threshold,
     )
     return _build_result(raw)
 
@@ -409,12 +417,16 @@ def simulate_snps(
     *,
     mode: str = "native",
     poisson_mean: Optional[float] = None,
+    poly_threshold: float = 0.01,
 ) -> Simulation:
     """Simulate unassociated loci along the tree (port of ``snp.sim``).
 
     ``n_subs`` is a distribution of substitutions per locus (see
     :func:`treewas.treewas`; a single number is a one-class distribution);
     ``poisson_mean`` instead draws the numbers from a Poisson distribution.
+    ``poly_threshold`` (in ``[0, 0.5)``, default ``0.01``) sets the minimum
+    minor-allele frequency of simulated loci (at least one copy of each allele
+    is always required).
     With ``mode="reference-r"`` and the same ``seed`` the matrix equals
     reference R's ``snp.sim`` output (``"upstream-r"``: upstream's, including
     its invalid edge order).
@@ -423,7 +435,13 @@ def simulate_snps(
     if ns is None and poisson_mean is None:
         raise TreeWasError("n_subs (or poisson_mean) is required")
     m, names = _treewas.simulate_snps(
-        tree_text(tree), n_snps, ns, 1 if seed is None else seed, mode, poisson_mean
+        tree_text(tree),
+        n_snps,
+        ns,
+        1 if seed is None else seed,
+        mode,
+        poisson_mean,
+        poly_threshold,
     )
     return Simulation(m, names)
 

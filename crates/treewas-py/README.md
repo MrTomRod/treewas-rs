@@ -43,12 +43,13 @@ res["terminal"].corr_sim     # null scores (numpy array)
 res.combined                 # names of the significant loci
 ```
 
-Options mirror the CLI and R's `treeWAS()` arguments (snake_case). Two that are specific to this port:
+Options mirror the CLI and R's `treeWAS()` arguments (snake_case). Those specific to this port:
 
 | argument | values | meaning |
 |---|---|---|
 | `mode` | `"native"` (default), `"reference-r"`, `"upstream-r"` | `native`: same method as R, Rust random generator (any non-negative integer `seed`, results independent of `threads`), Monte-Carlo p-values. `reference-r`: bit-reproducible against treeWAS + phangorn with the patches in `validation/patches` (32-bit `seed`). `upstream-r`: additionally replays the bugs of the unpatched package. See the top-level README, section "Modes". |
 | `phen_transform` | `"none"` (default), `"rank"` | `"rank"` replaces a numeric phenotype by its average ranks (the vignette's `phen.cont.rank`); upstream R always used dense ranks for numeric phenotypes with more than two values, which only `mode="upstream-r"` still does. |
+| `poly_threshold` | float in `[0, 0.5)` (default `0.01`) | Minimum minor-allele frequency of simulated null loci (`max(1, n_tips * poly_threshold)` copies of each allele; `0` accepts any polymorphic locus). R's `treeWAS()` hardcodes `0.01` in `snp.sim()`. Also accepted by `simulate_snps`. |
 
 ```python
 res = treewas.treewas(snps, phen, "tree.nwk", seed=1, mode="reference-r", phen_transform="none")

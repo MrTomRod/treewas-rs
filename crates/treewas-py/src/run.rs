@@ -10,7 +10,7 @@ use treewas::pipeline::{
 use treewas::rstats::SumMode;
 use treewas::scores::Test;
 use treewas::significance::{SigExtra, SigTable};
-use treewas::simulate::NSubs;
+use treewas::simulate::{NSubs, SimOptions};
 
 use crate::convert::{arr1, bad, err, fortran_array, snp_matrix};
 
@@ -463,7 +463,7 @@ pub fn phenotype(names: Vec<String>, values: &Bound<'_, PyAny>) -> PyResult<Phen
     mode="native".to_string(), phen_transform="none".to_string(),
     pairwise=true, keep_simulated=false,
     keep_reconstruction=false, keep_pairwise_null=false, sum_mode=None,
-    threads=None
+    threads=None, poly_threshold=0.01
 ))]
 pub fn run_treewas<'py>(
     py: Python<'py>,
@@ -495,6 +495,7 @@ pub fn run_treewas<'py>(
     keep_pairwise_null: bool,
     sum_mode: Option<String>,
     threads: Option<usize>,
+    poly_threshold: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let snps_rec = parse_recon(&snps_reconstruction, "snps_reconstruction")?;
     if n_subs.is_some() && n_subs_poisson.is_some() {
@@ -527,7 +528,10 @@ pub fn run_treewas<'py>(
         keep_pairwise_null,
         sum_mode: sum_mode.as_deref().map(parse_sum).transpose()?,
         threads,
-        ..Default::default()
+        sim: SimOptions {
+            poly_threshold,
+            ..Default::default()
+        },
     };
     let snps: SnpMatrix = snp_matrix(snps, sample_names, locus_names)?;
     let phen = phenotype(phen_names, phen_values)?;

@@ -20,7 +20,7 @@ use treewas::pipeline::{
 use treewas::rstats::SumMode;
 use treewas::scores::Test;
 use treewas::significance::SigExtra;
-use treewas::simulate::NSubs;
+use treewas::simulate::{NSubs, SimOptions};
 
 /// Phylogenetic GWAS for microbial genomes: a Rust port of treeWAS
 /// (Collins & Didelot 2018).
@@ -141,6 +141,13 @@ struct RunArgs {
     /// distribution (not what R's `treeWAS()` does).
     #[arg(long)]
     n_subs_poisson: Option<f64>,
+    /// Minimum minor-allele frequency of simulated null loci, in [0, 0.5).
+    /// Simulated loci need at least max(1, n_tips * poly_threshold) copies of
+    /// each allele; 0 disables the frequency cutoff while still requiring
+    /// every simulated locus to be polymorphic.  R's `treeWAS()` hardcodes
+    /// 0.01 in `snp.sim()`.
+    #[arg(long, value_name = "FRACTION", default_value_t = 0.01)]
+    poly_threshold: f64,
     /// Nominal significance level (or FDR q-value level for `bh` / `by`).
     #[arg(long, default_value_t = 0.01)]
     p_value: f64,
@@ -283,6 +290,12 @@ fn recon(a: ReconArg) -> AsrType {
 }
 
 fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
+    if !a.poly_threshold.is_finite() || !(0.0..0.5).contains(&a.poly_threshold) {
+        return Err(format!(
+            "--poly-threshold must be finite and in [0, 0.5), got {}",
+            a.poly_threshold
+        ));
+    }
     let mut tests: Vec<Test> = Vec::new();
     for t in &a.test {
         let t = match t {
@@ -341,6 +354,10 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
         }),
         threads: a.threads,
         keep_pairwise_null: a.write_null,
+        sim: SimOptions {
+            poly_threshold: a.poly_threshold,
+            ..Default::default()
+        },
         ..Default::default()
     })
 }
@@ -607,6 +624,7 @@ fn summary(
             "phen_reconstruction": format!("{:?}", a.phen_reconstruction).to_lowercase(),
             "correct_prop": a.correct_prop,
             "na_rm": !a.no_na_rm,
+            "poly_threshold": a.poly_threshold,
             "threads": a.threads,
         },
         "data": {

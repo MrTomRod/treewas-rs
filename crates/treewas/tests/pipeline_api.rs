@@ -337,3 +337,81 @@ fn bh_and_by_pipeline_and_r_mode_notice() {
     );
     assert!(r_ref.tests[0].q_vals.is_some());
 }
+
+#[test]
+fn poly_threshold_validation_notice_and_low_maf_warning() {
+    use treewas::simulate::SimOptions;
+    let (s, p, t) = load("small_binary");
+    // invalid values rejected early
+    for bad in [-0.01, 0.5, 0.8, f64::NAN, f64::INFINITY] {
+        let o = TreeWasOptions {
+            sim: SimOptions {
+                poly_threshold: bad,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(treewas(s.clone(), p.clone(), t.clone(), &o).is_err());
+    }
+    // high poly_threshold on small_binary (30 tips): 30 * 0.25 = 7.5 -> warns about real loci with MAC < 8
+    let hi = TreeWasOptions {
+        seed: Some(1),
+        tests: vec![Test::Terminal],
+        n_snps_sim: Some(100),
+        sim: SimOptions {
+            poly_threshold: 0.25,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_hi = treewas(s.clone(), p.clone(), t.clone(), &hi).unwrap();
+    assert!(
+        r_hi.warnings
+            .iter()
+            .any(|w| w.contains("minor-allele count") && w.contains("--poly-threshold")),
+        "expected low-MAF warning, got: {:?}",
+        r_hi.warnings
+    );
+    // poly_threshold == 0.0: no low-MAF warning and no R-mode notice in Native mode
+    let zero = TreeWasOptions {
+        seed: Some(1),
+        tests: vec![Test::Terminal],
+        n_snps_sim: Some(100),
+        sim: SimOptions {
+            poly_threshold: 0.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_zero = treewas(s.clone(), p.clone(), t.clone(), &zero).unwrap();
+    assert!(
+        !r_zero
+            .warnings
+            .iter()
+            .any(|w| w.contains("minor-allele count")),
+        "unexpected low-MAF warning: {:?}",
+        r_zero.warnings
+    );
+    assert!(r_zero.notices.is_empty(), "{:?}", r_zero.notices);
+    // non-default poly_threshold in ReferenceR mode emits a deviation notice
+    let r_mode = TreeWasOptions {
+        mode: Mode::ReferenceR,
+        seed: Some(1),
+        tests: vec![Test::Terminal],
+        n_snps_sim: Some(100),
+        sim: SimOptions {
+            poly_threshold: 0.05,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_ref = treewas(s, p, t, &r_mode).unwrap();
+    assert!(
+        r_ref
+            .notices
+            .iter()
+            .any(|n| n.contains("poly_threshold") && n.contains("deviates from R")),
+        "expected R deviation notice, got: {:?}",
+        r_ref.notices
+    );
+}

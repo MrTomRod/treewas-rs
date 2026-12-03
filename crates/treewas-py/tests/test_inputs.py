@@ -158,6 +158,9 @@ def test_bad_options(base):
         {"phen_type": "x"},
         {"n_subs": "x"},
         {"seed": 2**40, "mode": "reference-r"},
+        {"poly_threshold": -0.01},
+        {"poly_threshold": 0.5},
+        {"poly_threshold": float("nan")},
     ):
         with pytest.raises(treewas.TreeWasError):
             treewas.treewas(df, phen, tree, **{**kw, **bad})
@@ -195,6 +198,19 @@ def test_p_value_correct_variants(base):
             assert "q_value" in r["terminal"].significant.to_frame().columns
             assert r.combined_table.q_value is not None
             assert "q_value.terminal" in r.significant().columns
+
+
+def test_poly_threshold_option(base):
+    snps, phen, tree, kw, _ = base
+    df = snps.to_frame()
+    res_zero = treewas.treewas(df, phen, tree, **{**kw, "poly_threshold": 0.0})
+    assert not any("minor-allele count" in w for w in res_zero.warnings)
+    res_hi = treewas.treewas(df, phen, tree, **{**kw, "poly_threshold": 0.25})
+    assert any("minor-allele count" in w for w in res_hi.warnings)
+    res_r = treewas.treewas(
+        df, phen, tree, **{**kw, "mode": "reference-r", "poly_threshold": 0.05}
+    )
+    assert any("deviates from R" in n for n in res_r.notices)
 
 
 def test_gil_is_released(base):

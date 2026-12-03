@@ -160,8 +160,11 @@ pub struct SimOptions {
     /// Give up (with an error) after this many redraw iterations of the
     /// polymorphism filter.  R loops forever.  Default 100 000.
     pub max_redraw_iterations: usize,
-    /// `polyThres` (R: 0.01): a locus needs at least `n.ind * poly_threshold`
-    /// copies of each allele among the tips.
+    /// `polyThres` (R: 0.01): minimum minor-allele frequency among the tips of
+    /// a simulated locus, in `[0, 0.5)`.  A simulated locus needs at least
+    /// `max(1, n.ind * poly_threshold)` copies of each allele; `0.0` disables
+    /// the frequency cutoff while still requiring every simulated locus to be
+    /// polymorphic (at least one copy of each allele).
     pub poly_threshold: f64,
 }
 
@@ -213,10 +216,126 @@ pub struct NullSimulation {
     redraws: Vec<RedrawIteration>,
 }
 
+/// Validate `SimOptions::poly_threshold` (`0.0 <= p < 0.5`, finite).
+pub(crate) fn validate_poly_threshold(p: f64) -> Result<()> {
+    if !p.is_finite() || !(0.0..0.5).contains(&p) {
+        return Err(Error::InvalidArgument(format!(
+            "poly_threshold must be finite and in [0, 0.5), got {p}"
+        )));
+    }
+    Ok(())
+}
+
+/// Minimum minor-allele tip count for a simulated locus.
+///
+/// Enforces at least 1 copy of each allele so monomorphic loci are never
+/// accepted (including when `poly_threshold == 0` or `n_tips * poly_threshold`
+/// is below 1, where `< n_min` on integer tip counts is already equivalent to
+/// `< 1.0`).
+#[inline]
+fn min_minor_count(n_tips: usize, poly_threshold: f64) -> f64 {
+    (n_tips as f64 * poly_threshold).max(1.0)
+}
+
 /// `Tip` sums outside `[n_min, n_ind - n_min]` are redrawn.
 #[inline]
 fn is_monomorphic(csum: usize, n_ind: usize, n_min: f64) -> bool {
     (csum as f64) < n_min || (csum as f64) > (n_ind as f64 - n_min)
+}
+
+/// Precomputed DFS-preorder tip intervals `[lo, hi)` for every edge of a tree.
+///
+/// Numbering tips in DFS preorder makes the tips below any edge `e` a
+/// contiguous half-open interval `[lo_e, hi_e)`.  Because XOR flips parity
+/// mod 2, a tip differs from the root iff it is covered by an odd number of
+/// hit-edge intervals (repeated hits on the same edge cancel automatically).
+struct EdgeIntervals {
+    intervals: Vec<(u32, u32)>,
+}
+
+impl EdgeIntervals {
+    fn from_tree(tree: &Tree) -> EdgeIntervals {
+        let n_nodes = tree.n_nodes();
+        let ch = tree.children();
+        let mut tin = vec![0u32; n_nodes];
+        let mut tout = vec![0u32; n_nodes];
+        let mut next_tip = 0u32;
+        // Iterative DFS to avoid stack overflow on deep/unbalanced trees.
+        let mut stack: Vec<(u32, usize)> = Vec::with_capacity(n_nodes);
+        stack.push((tree.root(), 0));
+        while let Some((v, j)) = stack.last_mut() {
+            let v = *v;
+            let vu = v as usize;
+            if *j == 0 {
+                tin[vu] = next_tip;
+                if tree.is_tip(v) {
+                    next_tip += 1;
+                }
+            }
+            if *j < ch[vu].len() {
+                let c = ch[vu][*j];
+                *j += 1;
+                stack.push((c, 0));
+            } else {
+                tout[vu] = next_tip;
+                stack.pop();
+            }
+        }
+        debug_assert_eq!(next_tip as usize, tree.n_tips);
+        let intervals = tree
+            .edge
+            .iter()
+            .map(|&[_, c]| (tin[c as usize], tout[c as usize]))
+            .collect();
+        EdgeIntervals { intervals }
+    }
+
+    /// Number of tips whose state is `root ^ 1` when the edges in `hits` are
+    /// mutated (duplicate edge ids cancel mod 2).
+    ///
+    /// For any tip position `x`, its coverage count is
+    /// `#{lo <= x} - #{hi <= x} ≡ #{lo <= x} + #{hi <= x} (mod 2)`.
+    /// Sorting all `2k` endpoints `p_0 <= ... <= p_{2k-1}`, the odd-covered
+    /// region is precisely the union of `[p_{2j}, p_{2j+1})`.
+    #[inline]
+    fn flipped_tip_count(&self, hits: &[u32], endpoints: &mut Vec<u32>) -> usize {
+        match hits.len() {
+            0 => 0,
+            1 => {
+                let (lo, hi) = self.intervals[hits[0] as usize];
+                (hi - lo) as usize
+            }
+            2 => {
+                let (a, b) = self.intervals[hits[0] as usize];
+                let (c, d) = self.intervals[hits[1] as usize];
+                let mut pts = [a, b, c, d];
+                pts.sort_unstable();
+                ((pts[1] - pts[0]) + (pts[3] - pts[2])) as usize
+            }
+            _ => {
+                endpoints.clear();
+                for &e in hits {
+                    let (lo, hi) = self.intervals[e as usize];
+                    endpoints.push(lo);
+                    endpoints.push(hi);
+                }
+                endpoints.sort_unstable();
+                let mut sum = 0usize;
+                for &[lo, hi] in endpoints.as_chunks::<2>().0 {
+                    sum += (hi - lo) as usize;
+                }
+                sum
+            }
+        }
+    }
+
+    /// Tip sum (number of tips in state 1) for a locus with `root` in `{0, 1}`
+    /// and mutated edges `hits`.
+    #[inline]
+    fn tip_sum(&self, hits: &[u32], root: u8, n_tips: usize, endpoints: &mut Vec<u32>) -> usize {
+        let flipped = self.flipped_tip_count(hits, endpoints);
+        if root == 0 { flipped } else { n_tips - flipped }
+    }
 }
 
 /// Seed used when none is given (non-reproducible).
@@ -428,6 +547,7 @@ impl NullSimulation {
                 "n_snps_sim = {n_snps} is too large (limit {MAX_SIM_LOCI})"
             )));
         }
+        validate_poly_threshold(opts.poly_threshold)?;
         let reseed = |rng: &mut RRng| {
             if let Some(s) = seed {
                 rng.set_seed(s);
@@ -494,8 +614,13 @@ impl NullSimulation {
         };
 
         // ---- polymorphism filter / redraw loop
-        let n_min = n_tips as f64 * opts.poly_threshold;
-        let mut to_repeat: Vec<u32> = sim.non_polymorphic(None, n_min);
+        let n_min = min_minor_count(n_tips, opts.poly_threshold);
+        // Exact top-down propagation matches DFS tip intervals; only
+        // `strict_r_edge_order` on a midpoint tree with invalid parent order
+        // needs the buggy propagation loop.
+        let intervals = (!opts.strict_r_edge_order || tree.parent_ids_precede_children())
+            .then(|| EdgeIntervals::from_tree(&tree));
+        let mut to_repeat: Vec<u32> = sim.non_polymorphic(None, n_min, intervals.as_ref());
         let mut seed_i = seed;
         let mut scratch: Vec<u32> = Vec::new();
         while !to_repeat.is_empty() {
@@ -527,7 +652,7 @@ impl NullSimulation {
                 sampler.draw(rng, sim.n_mts[l] as usize, &mut scratch)?;
                 sim.edges[sim.offsets[l]..sim.offsets[l + 1]].copy_from_slice(&scratch);
             }
-            to_repeat = sim.non_polymorphic(Some(&to_repeat), n_min);
+            to_repeat = sim.non_polymorphic(Some(&to_repeat), n_min, intervals.as_ref());
         }
         Ok(sim)
     }
@@ -580,6 +705,7 @@ impl NullSimulation {
                 "n_snps_sim = {n_snps} is too large (limit {MAX_SIM_LOCI})"
             )));
         }
+        validate_poly_threshold(opts.poly_threshold)?;
         let positive: Vec<f64> = tree.edge_length.clone();
         let n_positive = positive.iter().filter(|&&w| w > 0.0).count();
         if n_positive == 0 || positive.iter().any(|w| !w.is_finite() || *w < 0.0) {
@@ -649,76 +775,64 @@ impl NullSimulation {
             .iter()
             .map(|&e| (tree.edge[e as usize][0], tree.edge[e as usize][1], e))
             .collect();
+        let intervals = EdgeIntervals::from_tree(&tree);
         let wi = rand::distr::weighted::WeightedIndex::new(&positive)
             .map_err(|e| Error::InvalidArgument(format!("edge lengths: {e}")))?;
         let pos_edges: Vec<u32> = (0..n_edges as u32)
             .filter(|&e| positive[e as usize] > 0.0)
             .collect();
-        let n_min = n_tips as f64 * opts.poly_threshold;
+        let n_min = min_minor_count(n_tips, opts.poly_threshold);
         let max_attempts = opts.max_redraw_iterations.max(1);
         let per_locus: Vec<Result<(u8, Vec<u32>)>> = (0..n_snps)
             .into_par_iter()
-            .map_init(
-                || (vec![0u8; n_nodes], vec![0u8; n_edges]),
-                |(node, flip), l| {
-                    let k = n_mts[l] as usize;
-                    let root = u8::from(uniform(&mut stream(seed, 0, l as u64, 0)) < 0.5);
-                    let mut hits: Vec<u32> = Vec::with_capacity(k);
-                    for attempt in 0..max_attempts as u64 {
-                        let mut rng = stream(seed, 1, l as u64, attempt);
-                        hits.clear();
-                        if k > n_edges {
-                            for _ in 0..k {
-                                hits.push(wi.sample(&mut rng) as u32);
+            .map_init(Vec::<u32>::new, |endpoints, l| {
+                let k = n_mts[l] as usize;
+                let root = u8::from(uniform(&mut stream(seed, 0, l as u64, 0)) < 0.5);
+                let mut hits: Vec<u32> = Vec::with_capacity(k);
+                for attempt in 0..max_attempts as u64 {
+                    let mut rng = stream(seed, 1, l as u64, attempt);
+                    hits.clear();
+                    if k > n_edges {
+                        for _ in 0..k {
+                            hits.push(wi.sample(&mut rng) as u32);
+                        }
+                    } else if k > n_positive {
+                        return Err(Error::InvalidArgument(
+                            "too few positive-length edges: a locus needs more substitutions \
+                             than the tree has edges of positive length"
+                                .into(),
+                        ));
+                    } else if k * 4 <= n_positive {
+                        while hits.len() < k {
+                            let e = wi.sample(&mut rng) as u32;
+                            if !hits.contains(&e) {
+                                hits.push(e);
                             }
-                        } else if k > n_positive {
-                            return Err(Error::InvalidArgument(
-                                "too few positive-length edges: a locus needs more substitutions \
-                                 than the tree has edges of positive length"
-                                    .into(),
-                            ));
-                        } else if k * 4 <= n_positive {
-                            while hits.len() < k {
-                                let e = wi.sample(&mut rng) as u32;
-                                if !hits.contains(&e) {
-                                    hits.push(e);
-                                }
-                            }
-                        } else {
-                            let mut keys: Vec<(f64, u32)> = pos_edges
-                                .iter()
-                                .map(|&e| {
-                                    let u = uniform(&mut rng).max(f64::MIN_POSITIVE);
-                                    (-u.ln() / positive[e as usize], e)
-                                })
-                                .collect();
-                            keys.sort_by(|a, b| a.0.total_cmp(&b.0));
-                            hits.extend(keys[..k].iter().map(|x| x.1));
                         }
-                        hits.sort_unstable();
-                        // tip sum of this locus
-                        node.fill(root);
-                        for &e in &hits {
-                            flip[e as usize] ^= 1;
-                        }
-                        for &(p, c, e) in &prop {
-                            node[c as usize] = node[p as usize] ^ flip[e as usize];
-                        }
-                        for &e in &hits {
-                            flip[e as usize] = 0;
-                        }
-                        let csum: usize = node[..n_tips].iter().map(|&v| v as usize).sum();
-                        if !is_monomorphic(csum, n_tips, n_min) {
-                            return Ok((root, hits.clone()));
-                        }
+                    } else {
+                        let mut keys: Vec<(f64, u32)> = pos_edges
+                            .iter()
+                            .map(|&e| {
+                                let u = uniform(&mut rng).max(f64::MIN_POSITIVE);
+                                (-u.ln() / positive[e as usize], e)
+                            })
+                            .collect();
+                        keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        hits.extend(keys[..k].iter().map(|x| x.1));
                     }
-                    Err(Error::InvalidArgument(format!(
-                        "locus {} is still not polymorphic after {max_attempts} redraws \
-                         (n.subs = {k}); the tree probably cannot make it polymorphic",
-                        l + 1
-                    )))
-                },
-            )
+                    // O(k log k) tip sum (O(1) for k <= 2) via DFS-interval odd-coverage sweep
+                    let csum = intervals.tip_sum(&hits, root, n_tips, endpoints);
+                    if !is_monomorphic(csum, n_tips, n_min) {
+                        hits.sort_unstable();
+                        return Ok((root, hits));
+                    }
+                }
+                Err(Error::InvalidArgument(format!(
+                    "locus {} is still not polymorphic after {max_attempts} redraws \
+                     (n.subs = {k}); the tree probably cannot make it polymorphic",
+                    l + 1
+                )))
+            })
             .collect();
         let mut root = Vec::with_capacity(n_snps);
         let mut offsets = Vec::with_capacity(n_snps + 1);
@@ -848,8 +962,38 @@ impl NullSimulation {
 
     /// Loci (ascending) among `subset` (or all) whose tip sum violates the
     /// polymorphism threshold.
-    fn non_polymorphic(&self, subset: Option<&[u32]>, n_min: f64) -> Vec<u32> {
+    fn non_polymorphic(
+        &self,
+        subset: Option<&[u32]>,
+        n_min: f64,
+        intervals: Option<&EdgeIntervals>,
+    ) -> Vec<u32> {
         let n_ind = self.n_tips;
+        if let Some(iv) = intervals {
+            let check = |endpoints: &mut Vec<u32>, l: u32| -> Option<u32> {
+                let s = iv.tip_sum(
+                    self.edges(l as usize),
+                    self.root[l as usize],
+                    n_ind,
+                    endpoints,
+                );
+                is_monomorphic(s, n_ind, n_min).then_some(l)
+            };
+            return match subset {
+                None => (0..self.n_snps as u32)
+                    .into_par_iter()
+                    .with_min_len(256)
+                    .map_init(Vec::<u32>::new, |ep, l| check(ep, l))
+                    .flatten()
+                    .collect(),
+                Some(sub) => sub
+                    .par_iter()
+                    .with_min_len(64)
+                    .map_init(Vec::<u32>::new, |ep, &l| check(ep, l))
+                    .flatten()
+                    .collect(),
+            };
+        }
         let check = |ws: &mut Workspace, l: u32| -> Option<u32> {
             let s = self.tip_sum(l as usize, ws);
             is_monomorphic(s, n_ind, n_min).then_some(l)
@@ -1129,4 +1273,430 @@ pub fn apply_na_mask(sim: &mut SnpMatrix, real: &SnpMatrix, first_locus: usize) 
         mask.apply_to_col(sim.col_mut(j), first_locus + j);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_rng::{stream, uniform};
+    use crate::newick::parse;
+    use rand::RngExt;
+    use rand_distr::{Distribution, Poisson};
+
+    /// Build a random rooted tree with `n_tips` tips and optional polytomies
+    /// (up to `max_children` per internal node) and zero-length edges.
+    fn random_tree(seed: u64, n_tips: usize, max_children: usize, zero_prob: f64) -> Tree {
+        let mut rng = stream(seed, 99, n_tips as u64, max_children as u64);
+        // Start from individual tip clades and repeatedly merge 2..=max_children
+        // clades into a new internal node until a single root remains.
+        let mut active: Vec<u32> = (0..n_tips as u32).collect();
+        let mut raw_edges: Vec<(u32, u32, f64)> = Vec::new();
+        let mut next_internal = n_tips as u32;
+        while active.len() > 1 {
+            let max_k = max_children.min(active.len());
+            let k = if max_k <= 2 {
+                2
+            } else {
+                2 + (rng.random::<u32>() as usize) % (max_k - 1)
+            };
+            let parent = next_internal;
+            next_internal += 1;
+            for _ in 0..k {
+                let idx = (rng.random::<u32>() as usize) % active.len();
+                let child = active.swap_remove(idx);
+                let len = if uniform(&mut rng) < zero_prob {
+                    0.0
+                } else {
+                    0.05 + uniform(&mut rng) * 2.0
+                };
+                raw_edges.push((parent, child, len));
+            }
+            active.push(parent);
+        }
+        // Renumber internal nodes so that the root (`active[0]`) is `n_tips`.
+        let old_root = active[0];
+        let n_node = (next_internal as usize) - n_tips;
+        let mut map: Vec<u32> = vec![0; n_tips + n_node];
+        for (i, slot) in map.iter_mut().enumerate().take(n_tips) {
+            *slot = i as u32;
+        }
+        map[old_root as usize] = n_tips as u32;
+        let mut cur = (n_tips + 1) as u32;
+        for v in (n_tips as u32)..next_internal {
+            if v != old_root {
+                map[v as usize] = cur;
+                cur += 1;
+            }
+        }
+        let mut edge = Vec::with_capacity(raw_edges.len());
+        let mut edge_length = Vec::with_capacity(raw_edges.len());
+        for (p, c, l) in raw_edges {
+            edge.push([map[p as usize], map[c as usize]]);
+            edge_length.push(l);
+        }
+        // Ensure at least one positive-length edge.
+        if edge_length.iter().all(|&l| l == 0.0) {
+            edge_length[0] = 1.0;
+        }
+        let tips: Vec<String> = (0..n_tips).map(|i| format!("t{i}")).collect();
+        let mut t = Tree::new(
+            n_tips,
+            edge,
+            edge_length,
+            tips,
+            None,
+            None,
+            Order::Unspecified,
+        )
+        .unwrap();
+        t.reorder(Order::Pruningwise).unwrap();
+        t
+    }
+
+    fn prop_tip_sum(
+        prop: &[(u32, u32, u32)],
+        hits: &[u32],
+        root: u8,
+        n_tips: usize,
+        n_nodes: usize,
+        n_edges: usize,
+    ) -> usize {
+        let mut node = vec![root; n_nodes];
+        let mut flip = vec![0u8; n_edges];
+        for &e in hits {
+            flip[e as usize] ^= 1;
+        }
+        for &(p, c, e) in prop {
+            node[c as usize] = node[p as usize] ^ flip[e as usize];
+        }
+        node[..n_tips].iter().map(|&v| v as usize).sum()
+    }
+
+    /// Reference implementation of `NullSimulation::plan_native` using the
+    /// original per-attempt full-tree propagation.
+    fn plan_native_propagation_ref(
+        tree: &Tree,
+        n_snps: usize,
+        n_subs: &NSubs,
+        seed: u64,
+        opts: &SimOptions,
+    ) -> Result<NullSimulation> {
+        let mut tree = tree.clone();
+        tree.reorder(Order::Pruningwise)?;
+        let n_tips = tree.n_tips;
+        let n_edges = tree.n_edges();
+        let n_nodes = tree.n_nodes();
+        validate_poly_threshold(opts.poly_threshold)?;
+        let positive: Vec<f64> = tree.edge_length.clone();
+        let n_positive = positive.iter().filter(|&&w| w > 0.0).count();
+        let mut n_mts = vec![0u32; n_snps];
+        match n_subs {
+            NSubs::Poisson(mu) => {
+                let pois = Poisson::new(*mu).unwrap();
+                for (l, m) in n_mts.iter_mut().enumerate() {
+                    let mut rng = stream(seed, 3, l as u64, 0);
+                    loop {
+                        let v = pois.sample(&mut rng);
+                        if v >= 1.0 {
+                            *m = v as u32;
+                            break;
+                        }
+                    }
+                }
+            }
+            dist @ NSubs::Distribution { .. } => {
+                let dp = dist_prop(&dist.dense()?, n_snps)?;
+                let mut perm: Vec<u32> = (0..n_snps as u32).collect();
+                let mut rng = stream(seed, 2, 0, 0);
+                for i in (1..perm.len()).rev() {
+                    let j = (uniform(&mut rng) * (i + 1) as f64) as usize;
+                    perm.swap(i, j.min(i));
+                }
+                let mut pos = 0usize;
+                for (j, &cnt) in dp.iter().enumerate() {
+                    for &l in &perm[pos..pos + cnt] {
+                        n_mts[l as usize] = (j + 1) as u32;
+                    }
+                    pos += cnt;
+                }
+            }
+        }
+        let order = tree.edges_top_down();
+        let prop: Vec<(u32, u32, u32)> = order
+            .iter()
+            .map(|&e| (tree.edge[e as usize][0], tree.edge[e as usize][1], e))
+            .collect();
+        let wi = rand::distr::weighted::WeightedIndex::new(&positive).unwrap();
+        let pos_edges: Vec<u32> = (0..n_edges as u32)
+            .filter(|&e| positive[e as usize] > 0.0)
+            .collect();
+        let n_min = min_minor_count(n_tips, opts.poly_threshold);
+        let max_attempts = opts.max_redraw_iterations.max(1);
+        let mut root_vec = Vec::with_capacity(n_snps);
+        let mut offsets = Vec::with_capacity(n_snps + 1);
+        let mut edges = Vec::new();
+        offsets.push(0);
+        let mut node = vec![0u8; n_nodes];
+        let mut flip = vec![0u8; n_edges];
+        for (l, &m) in n_mts.iter().enumerate() {
+            let k = m as usize;
+            let root = u8::from(uniform(&mut stream(seed, 0, l as u64, 0)) < 0.5);
+            let mut hits: Vec<u32> = Vec::with_capacity(k);
+            let mut ok = false;
+            for attempt in 0..max_attempts as u64 {
+                let mut rng = stream(seed, 1, l as u64, attempt);
+                hits.clear();
+                if k > n_edges {
+                    for _ in 0..k {
+                        hits.push(wi.sample(&mut rng) as u32);
+                    }
+                } else if k > n_positive {
+                    return Err(Error::InvalidArgument("too few positive edges".into()));
+                } else if k * 4 <= n_positive {
+                    while hits.len() < k {
+                        let e = wi.sample(&mut rng) as u32;
+                        if !hits.contains(&e) {
+                            hits.push(e);
+                        }
+                    }
+                } else {
+                    let mut keys: Vec<(f64, u32)> = pos_edges
+                        .iter()
+                        .map(|&e| {
+                            let u = uniform(&mut rng).max(f64::MIN_POSITIVE);
+                            (-u.ln() / positive[e as usize], e)
+                        })
+                        .collect();
+                    keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    hits.extend(keys[..k].iter().map(|x| x.1));
+                }
+                hits.sort_unstable();
+                node.fill(root);
+                for &e in &hits {
+                    flip[e as usize] ^= 1;
+                }
+                for &(p, c, e) in &prop {
+                    node[c as usize] = node[p as usize] ^ flip[e as usize];
+                }
+                for &e in &hits {
+                    flip[e as usize] = 0;
+                }
+                let csum: usize = node[..n_tips].iter().map(|&v| v as usize).sum();
+                if !is_monomorphic(csum, n_tips, n_min) {
+                    root_vec.push(root);
+                    edges.extend_from_slice(&hits);
+                    offsets.push(edges.len());
+                    ok = true;
+                    break;
+                }
+            }
+            assert!(ok);
+        }
+        Ok(NullSimulation {
+            n_tips,
+            n_nodes,
+            n_edges,
+            n_snps,
+            tip_label: tree.tip_label.clone(),
+            root: root_vec,
+            n_mts,
+            offsets,
+            edges,
+            prop,
+            redraws: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn edge_intervals_match_full_propagation_on_random_trees() {
+        let mut trees = vec![
+            random_tree(1, 5, 2, 0.0),
+            random_tree(2, 20, 2, 0.0),
+            random_tree(3, 35, 5, 0.0),  // polytomies
+            random_tree(4, 50, 4, 0.25), // polytomies + zero-length edges
+            random_tree(5, 100, 2, 0.1), // larger binary tree
+            // Midpoint-rooted unrooted tree whose parent ids do NOT precede children
+            parse("(a:1,b:1,((c:1,d:3):1,(e:1,f:2):1):1);")
+                .unwrap()
+                .prepare_like_treewas()
+                .unwrap(),
+            // Star tree (single internal node polytomy)
+            parse("(a:1,b:1,c:1,d:1,e:1,f:1);").unwrap(),
+        ];
+        for t in &mut trees {
+            t.reorder(Order::Pruningwise).unwrap();
+        }
+        let mut ep = Vec::new();
+        for (ti, tree) in trees.iter().enumerate() {
+            let n_tips = tree.n_tips;
+            let n_nodes = tree.n_nodes();
+            let n_edges = tree.n_edges();
+            let prop: Vec<(u32, u32, u32)> = tree
+                .edges_top_down()
+                .into_iter()
+                .map(|e| (tree.edge[e as usize][0], tree.edge[e as usize][1], e))
+                .collect();
+            let iv = EdgeIntervals::from_tree(tree);
+            let mut rng = stream(777, ti as u64, 0, 0);
+
+            // Empty hits and single-edge hits (every edge)
+            for root in [0u8, 1u8] {
+                assert_eq!(
+                    iv.tip_sum(&[], root, n_tips, &mut ep),
+                    prop_tip_sum(&prop, &[], root, n_tips, n_nodes, n_edges)
+                );
+                for e in 0..n_edges as u32 {
+                    // 1x, 2x (cancel), 3x (keep) identical hits
+                    for mult in 1..=3 {
+                        let hits = vec![e; mult];
+                        assert_eq!(
+                            iv.tip_sum(&hits, root, n_tips, &mut ep),
+                            prop_tip_sum(&prop, &hits, root, n_tips, n_nodes, n_edges),
+                            "tree {ti} edge {e} mult {mult} root {root}"
+                        );
+                    }
+                }
+            }
+
+            // Random hit sets of varying sizes, including duplicates and k > n_edges
+            for &k in &[1usize, 2, 3, 4, 7, 15, n_edges, n_edges + 5] {
+                for trial in 0..25 {
+                    let mut hits = Vec::with_capacity(k);
+                    for _ in 0..k {
+                        hits.push((rng.random::<u32>() as usize % n_edges) as u32);
+                    }
+                    let root = (trial & 1) as u8;
+                    let fast = iv.tip_sum(&hits, root, n_tips, &mut ep);
+                    let slow = prop_tip_sum(&prop, &hits, root, n_tips, n_nodes, n_edges);
+                    assert_eq!(fast, slow, "tree {ti} k={k} trial={trial} hits={hits:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plan_native_is_bit_identical_to_propagation_reference() {
+        let mid = parse("(a:1,b:1,((c:1,d:3):1,(e:1,f:2):1):1);")
+            .unwrap()
+            .prepare_like_treewas()
+            .unwrap();
+        let trees = [
+            random_tree(10, 30, 2, 0.0),
+            random_tree(11, 25, 5, 0.0),  // polytomies
+            random_tree(12, 20, 3, 0.25), // zero-length edges + polytomies
+            mid,
+        ];
+        for (ti, tree) in trees.iter().enumerate() {
+            let n_edges = tree.n_edges();
+            // Mix small k (rejection branch), large k (Efraimidis-Spirakis branch),
+            // and k > n_edges (with-replacement branch with duplicate hits).
+            let n_pos = tree.edge_length.iter().filter(|&&w| w > 0.0).count();
+            let mut counts = vec![0.0; n_edges + 3];
+            counts[0] = 40.0; // k = 1
+            counts[1] = 25.0; // k = 2
+            if n_pos >= 4 {
+                let ef_k = (n_pos / 2).max(1);
+                counts[ef_k - 1] = 15.0; // triggers Efraimidis-Spirakis
+            }
+            counts[n_edges + 2] = 10.0; // k = n_edges + 3 > n_edges (with replacement)
+
+            let cases = [
+                (NSubs::from_counts(counts), 0.01),
+                (NSubs::from_counts(vec![50.0, 20.0, 10.0]), 0.15),
+                (NSubs::from_counts(vec![50.0, 20.0]), 0.0),
+                (NSubs::Poisson(2.5), 0.05),
+            ];
+            for (ci, (ns, poly)) in cases.iter().enumerate() {
+                let opts = SimOptions {
+                    poly_threshold: *poly,
+                    ..SimOptions::default()
+                };
+                let seed = 1000 + (ti * 10 + ci) as u64;
+                let fast = NullSimulation::plan_native(tree, 80, ns, seed, &opts).unwrap();
+                let slow = plan_native_propagation_ref(tree, 80, ns, seed, &opts).unwrap();
+                assert_eq!(fast.root(), slow.root(), "tree {ti} case {ci}: root");
+                assert_eq!(fast.n_mts(), slow.n_mts(), "tree {ti} case {ci}: n_mts");
+                for l in 0..fast.n_snps() {
+                    assert_eq!(
+                        fast.edges(l),
+                        slow.edges(l),
+                        "tree {ti} case {ci} locus {l}: edges"
+                    );
+                }
+                assert_eq!(
+                    fast.to_matrix(None).unwrap(),
+                    slow.to_matrix(None).unwrap(),
+                    "tree {ti} case {ci}: matrix"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn poly_threshold_validation_and_zero_requires_polymorphism() {
+        let tree = random_tree(42, 20, 2, 0.0);
+        let ns = NSubs::from_counts(vec![10.0, 5.0]);
+        for bad in [
+            -0.01,
+            -1.0,
+            0.5,
+            0.6,
+            1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let opts = SimOptions {
+                poly_threshold: bad,
+                ..SimOptions::default()
+            };
+            assert!(
+                NullSimulation::plan_native(&tree, 10, &ns, 1, &opts).is_err(),
+                "plan_native should reject poly_threshold={bad}"
+            );
+            assert!(
+                NullSimulation::plan(&tree, 10, &ns, Some(1), &opts).is_err(),
+                "plan should reject poly_threshold={bad}"
+            );
+        }
+        // poly_threshold == 0.0: still rejects monomorphic loci (minimum 1 tip of each allele),
+        // even with with-replacement sampling where duplicate edges can cancel out.
+        let mut counts = vec![0.0; tree.n_edges() + 2];
+        counts[0] = 20.0;
+        counts[tree.n_edges() + 1] = 20.0;
+        let opts = SimOptions {
+            poly_threshold: 0.0,
+            ..SimOptions::default()
+        };
+        let sim =
+            NullSimulation::plan_native(&tree, 40, &NSubs::from_counts(counts), 7, &opts).unwrap();
+        let mut ws = sim.workspace();
+        for l in 0..sim.n_snps() {
+            let s = sim.tip_sum(l, &mut ws);
+            assert!(s >= 1 && s < tree.n_tips, "locus {l} monomorphic: sum={s}");
+        }
+        // Valid poly_threshold that cannot be satisfied on a 10-tip star tree with k = 1
+        // must hit max_redraw_iterations cleanly.
+        let star = parse("(t0:1,t1:1,t2:1,t3:1,t4:1,t5:1,t6:1,t7:1,t8:1,t9:1);").unwrap();
+        let impossible = SimOptions {
+            poly_threshold: 0.3, // needs >= 3 tips, k=1 can only give 1 tip
+            max_redraw_iterations: 5,
+            ..SimOptions::default()
+        };
+        let err_nat =
+            NullSimulation::plan_native(&star, 5, &NSubs::from_counts(vec![1.0]), 1, &impossible)
+                .unwrap_err()
+                .to_string();
+        assert!(err_nat.contains("5 redraw"), "{err_nat}");
+        let err_r = NullSimulation::plan(
+            &star,
+            5,
+            &NSubs::from_counts(vec![1.0]),
+            Some(1),
+            &impossible,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err_r.contains("5 redraw"), "{err_r}");
+    }
 }
