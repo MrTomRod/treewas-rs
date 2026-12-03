@@ -324,6 +324,8 @@ impl MlModel {
             }
             for j in 0..k {
                 let mut acc = dd * ws.t[j];
+                // index loop kept as in the ported source (phangorn); `s != j` needs the index
+                #[allow(clippy::needless_range_loop)]
                 for s in 0..k {
                     if s != j {
                         acc += oo * ws.t[s];

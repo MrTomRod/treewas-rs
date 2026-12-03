@@ -768,6 +768,8 @@ impl Poisson {
                 } else {
                     std::cmp::min(self.l as i32, self.m) as usize
                 };
+                // index loop kept line by line as in R's rpois.c (bit-identical port)
+                #[allow(clippy::needless_range_loop)]
                 for k in start..=self.l {
                     if u <= self.pp[k] {
                         return k as u64;
