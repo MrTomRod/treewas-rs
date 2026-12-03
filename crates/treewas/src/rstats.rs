@@ -8,7 +8,8 @@
 //! | `quantile(x, probs, type = 7)` | [`quantile7`], [`Sorted::quantile7`] |
 //! | `ecdf(x)(q)` | [`Ecdf`] |
 //! | `density(x)$x`, `bw.nrd0` | [`density_grid`], [`bw_nrd0`] |
-//! | `p.adjust(p, "fdr", n)` | [`p_adjust_bh`] |
+//! | `p.adjust(p, "BH", n)` | [`p_adjust_bh`] |
+//! | `p.adjust(p, "BY", n)` | [`p_adjust_by`] |
 //! | `chisq.test(x, y, correct = FALSE)$statistic` | [`chisq_statistic`], [`chisq_from_counts`] |
 //! | `scales::rescale(x, c(0, 1))` | [`rescale01`] |
 //! | `order(x, decreasing = TRUE)` | [`order_decreasing`] |
@@ -568,37 +569,103 @@ pub fn density_grid(x: &[f64]) -> Result<DensityGrid> {
 // p.adjust
 // ---------------------------------------------------------------------------
 
-/// `p.adjust(p, method = "fdr" | "BH", n = n)` (no `NA`s in `p`).
-///
-/// `i <- lp:1; o <- order(p, decreasing = TRUE); ro <- order(o);
-/// pmin(1, cummin(n/i * p[o]))[ro]`.  Requires `n >= p.len()`; for
-/// `n <= 1` the input is returned unchanged, as in R.
-pub fn p_adjust_bh(p: &[f64], n: usize) -> Result<Vec<f64>> {
-    let lp = p.len();
+/// Harmonic number `H_n = sum_{k=1..=n} 1/k` (the Benjamini–Yekutieli factor
+/// `c(n)`), accumulated in double-double precision.
+pub fn harmonic_number(n: usize) -> f64 {
+    let mut acc = DdSum::zero();
+    for k in 1..=n {
+        acc.add(1.0 / k as f64);
+    }
+    acc.value()
+}
+
+fn p_adjust_step_up(p: &[f64], n: usize, scale: Option<f64>) -> Result<Vec<f64>> {
+    let has_nan = p.iter().any(|v| v.is_nan());
+    if !has_nan {
+        let lp = p.len();
+        if n < lp {
+            return Err(Error::InvalidArgument(
+                "p.adjust: n must be >= length(p)".into(),
+            ));
+        }
+        if n <= 1 {
+            return Ok(p.to_vec());
+        }
+        // Inputs are usually already sorted decreasing (treeWAS sorts them first):
+        // `order()` is then the identity (stable ties) and the sort can be skipped.
+        let o: Vec<usize> = if p.windows(2).all(|w| w[0] >= w[1]) {
+            (0..lp).collect()
+        } else {
+            order_decreasing(p)
+        };
+        let num = match scale {
+            Some(q) => q * n as f64,
+            None => n as f64,
+        };
+        let mut out = vec![0.0; lp];
+        let mut cm = f64::INFINITY;
+        for (k, &oi) in o.iter().enumerate() {
+            let i = (lp - k) as f64;
+            let v = (num / i) * p[oi];
+            cm = if v < cm || v.is_nan() { v } else { cm };
+            out[oi] = cm.min(1.0);
+        }
+        return Ok(out);
+    }
+
+    let valid: Vec<usize> = (0..p.len()).filter(|&i| !p[i].is_nan()).collect();
+    let lp = valid.len();
     if n < lp {
         return Err(Error::InvalidArgument(
-            "p.adjust: n must be >= length(p)".into(),
+            "p.adjust: n must be >= number of non-NaN p-values".into(),
         ));
     }
     if n <= 1 {
         return Ok(p.to_vec());
     }
-    // Inputs are usually already sorted decreasing (treeWAS sorts them first):
-    // `order()` is then the identity (stable ties) and the sort can be skipped.
-    let o: Vec<usize> = if p.windows(2).all(|w| w[0] >= w[1]) {
+    let vp: Vec<f64> = valid.iter().map(|&i| p[i]).collect();
+    let o: Vec<usize> = if vp.windows(2).all(|w| w[0] >= w[1]) {
         (0..lp).collect()
     } else {
-        order_decreasing(p)
+        order_decreasing(&vp)
     };
-    let mut out = vec![0.0; lp];
+    let num = match scale {
+        Some(q) => q * n as f64,
+        None => n as f64,
+    };
+    let mut out = vec![f64::NAN; p.len()];
     let mut cm = f64::INFINITY;
     for (k, &oi) in o.iter().enumerate() {
         let i = (lp - k) as f64;
-        let v = (n as f64 / i) * p[oi];
+        let v = (num / i) * vp[oi];
         cm = if v < cm || v.is_nan() { v } else { cm };
-        out[oi] = cm.min(1.0);
+        out[valid[oi]] = cm.min(1.0);
     }
     Ok(out)
+}
+
+/// `p.adjust(p, method = "fdr" | "BH", n = n)`.
+///
+/// `NaN` entries are preserved as `NaN` and excluded from the rank vector
+/// (like R's `p.adjust`, where `lp = sum(!is.na(p))` and `n >= lp` is
+/// required):
+/// `i <- lp:1; o <- order(p, decreasing = TRUE); ro <- order(o);
+/// pmin(1, cummin(n/i * p[o]))[ro]`.  For `n <= 1` the input is returned
+/// unchanged, as in R.
+pub fn p_adjust_bh(p: &[f64], n: usize) -> Result<Vec<f64>> {
+    p_adjust_step_up(p, n, None)
+}
+
+/// `p.adjust(p, method = "BY", n = n)` (Benjamini & Yekutieli 2001).
+///
+/// Same step-up adjustment as [`p_adjust_bh`] multiplied by the harmonic
+/// factor `c(n) = sum_{k=1..=n} 1/k`:
+/// `q <- sum(1/(1:n)); pmin(1, cummin(q * n / i * p[o]))[ro]`.
+/// `NaN` entries stay `NaN` and are excluded from `lp`; requires `n >= lp`,
+/// and returns `p` unchanged for `n <= 1`, as in R.
+pub fn p_adjust_by(p: &[f64], n: usize) -> Result<Vec<f64>> {
+    let q = if n <= 1 { 1.0 } else { harmonic_number(n) };
+    p_adjust_step_up(p, n, Some(q))
 }
 
 // ---------------------------------------------------------------------------
@@ -791,5 +858,153 @@ mod tests {
     fn rescale_zero_range() {
         assert_eq!(rescale01(&[2.0, 2.0, f64::NAN])[..2], [0.5, 0.5]);
         assert_eq!(rescale01(&[1.0, 2.0, 3.0]), vec![0.0, 0.5, 1.0]);
+    }
+
+    fn assert_close(got: &[f64], want: &[f64], tol: f64) {
+        assert_eq!(got.len(), want.len());
+        for (k, (&g, &w)) in got.iter().zip(want).enumerate() {
+            if w.is_nan() {
+                assert!(g.is_nan(), "idx {k}: expected NaN, got {g}");
+            } else {
+                assert!(
+                    (g - w).abs() <= tol,
+                    "idx {k}: got {g:.17e}, want {w:.17e} (diff {:e})",
+                    (g - w).abs()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn p_adjust_bh_and_by_match_r_and_statsmodels() {
+        // Basic ascending input (n = 5); verified against R's p.adjust and statsmodels multipletests
+        let p = [0.001, 0.004, 0.01, 0.02, 0.5];
+        assert_close(
+            &p_adjust_bh(&p, 5).unwrap(),
+            &[0.005, 0.01, 0.016666666666666666, 0.025, 0.5],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_by(&p, 5).unwrap(),
+            &[
+                0.011416666666666667,
+                0.022833333333333334,
+                0.03805555555555556,
+                0.05708333333333333,
+                1.0,
+            ],
+            1e-15,
+        );
+
+        // Unsorted with ties
+        let p2 = [0.2, 0.01, 0.8, 0.01, 0.05];
+        assert_close(
+            &p_adjust_bh(&p2, 5).unwrap(),
+            &[0.25, 0.025, 0.8, 0.025, 0.08333333333333334],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_by(&p2, 5).unwrap(),
+            &[
+                0.5708333333333333,
+                0.05708333333333333,
+                1.0,
+                0.05708333333333333,
+                0.19027777777777777,
+            ],
+            1e-15,
+        );
+
+        // n > lp (e.g. n_tests = 3)
+        assert_close(
+            &p_adjust_bh(&p, 15).unwrap(),
+            &[0.015, 0.03, 0.05, 0.075, 1.0],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_by(&p, 15).unwrap(),
+            &[
+                0.0497734348984349,
+                0.0995468697968698,
+                0.16591144966144966,
+                0.2488671744921745,
+                1.0,
+            ],
+            1e-15,
+        );
+
+        // Reverse cummin step-up monotonicity with ties
+        let p3 = [0.0005, 0.001, 0.001, 0.04, 0.05, 0.99];
+        assert_close(
+            &p_adjust_bh(&p3, 6).unwrap(),
+            &[0.002, 0.002, 0.002, 0.06, 0.06, 0.99],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_by(&p3, 6).unwrap(),
+            &[
+                0.004900000000000001,
+                0.004900000000000001,
+                0.004900000000000001,
+                0.14700000000000002,
+                0.14700000000000002,
+                1.0,
+            ],
+            1e-15,
+        );
+
+        // NaNs excluded from lp and preserved at their positions
+        let p_nan = [0.001, f64::NAN, 0.01, 0.02, f64::NAN, 0.5];
+        assert_close(
+            &p_adjust_bh(&p_nan, 4).unwrap(),
+            &[0.004, f64::NAN, 0.02, 0.026666666666666665, f64::NAN, 0.5],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_by(&p_nan, 4).unwrap(),
+            &[
+                0.008333333333333335,
+                f64::NAN,
+                0.04166666666666667,
+                0.055555555555555566,
+                f64::NAN,
+                1.0,
+            ],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_bh(&p_nan, 12).unwrap(),
+            &[0.012, f64::NAN, 0.06, 0.08, f64::NAN, 1.0],
+            1e-15,
+        );
+        assert_close(
+            &p_adjust_by(&p_nan, 12).unwrap(),
+            &[
+                0.03723852813852814,
+                f64::NAN,
+                0.1861926406926407,
+                0.24825685425685426,
+                f64::NAN,
+                1.0,
+            ],
+            1e-15,
+        );
+
+        // Edge cases: n <= 1, empty, all-NaN, n < lp error
+        assert_eq!(p_adjust_bh(&[0.05], 1).unwrap(), vec![0.05]);
+        assert_eq!(p_adjust_by(&[0.05], 1).unwrap(), vec![0.05]);
+        assert_eq!(p_adjust_bh(&[], 0).unwrap(), Vec::<f64>::new());
+        assert_eq!(p_adjust_by(&[], 0).unwrap(), Vec::<f64>::new());
+        let all_nan = p_adjust_bh(&[f64::NAN, f64::NAN], 0).unwrap();
+        assert!(all_nan.iter().all(|v| v.is_nan()));
+        assert!(p_adjust_bh(&p, 4).is_err());
+        assert!(p_adjust_by(&p, 4).is_err());
+        assert!(p_adjust_bh(&p_nan, 3).is_err());
+        assert!(p_adjust_by(&p_nan, 3).is_err());
+
+        // Harmonic number sanity check
+        assert_eq!(harmonic_number(0), 0.0);
+        assert_eq!(harmonic_number(1), 1.0);
+        assert!((harmonic_number(4) - (1.0 + 0.5 + 1.0 / 3.0 + 0.25)).abs() < 1e-15);
     }
 }

@@ -52,6 +52,9 @@ pub struct PairTestResult {
     pub corr_sim: Option<Vec<f64>>,
     /// p-values of the analysed loci.
     pub p_vals: Vec<f64>,
+    /// Adjusted q-values of the analysed loci (`Some` for [`Correction::Bh`](super::Correction::Bh)
+    /// and [`Correction::By`](super::Correction::By)).
+    pub q_vals: Option<Vec<f64>>,
     /// Significance threshold.
     pub threshold: f64,
     /// Smallest resolvable p-value.
@@ -336,6 +339,7 @@ pub(crate) fn run_pairwise(
                 corr_dat: cd,
                 corr_sim: inp.keep_null.then_some(cs),
                 p_vals: r.p_vals,
+                q_vals: r.q_vals,
                 threshold: r.threshold,
                 min_p: r.min_p,
                 sig_indices: r.sig_indices,

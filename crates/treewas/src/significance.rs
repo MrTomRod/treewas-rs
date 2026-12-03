@@ -50,9 +50,37 @@
 //! number of non-`NaN` null scores) and the number dropped is reported in
 //! [`SigResult::n_nan_sim`].  [`NanPolicy::Error`] reproduces R's error.
 
+//! # Step-up FDR corrections ([`Correction::Bh`], [`Correction::By`])
+//!
+//! `treewas-rs` extends R treeWAS with proper step-up false discovery rate
+//! procedures applied per test to the real-locus p-values (`p_vals`):
+//!
+//! * [`Correction::Bh`]: Benjamini & Hochberg (1995) via [`p_adjust_bh`],
+//!   valid under independence or positive regression dependence on a subset
+//!   (PRDS).
+//! * [`Correction::By`]: Benjamini & Yekutieli (2001) via [`p_adjust_by`],
+//!   valid under arbitrary dependence at the cost of the harmonic factor
+//!   `c(m) = sum_{k=1..=m} 1/k`.
+//!
+//! `m` is the number of non-`NaN` observed loci multiplied by `n_tests`
+//! (`NaN` p-values are excluded from `m`, matching R's `p.adjust`; `n_tests`
+//! defaults to 1 per test as in R).  A locus is significant iff its adjusted
+//! q-value satisfies `q <= p_value` (matching `statsmodels` `multipletests`
+//! and R's `p.adjust(p, ...) <= alpha`).  Because `p_vals` is monotone
+//! non-increasing in `|score|` and `q_vals` is monotone non-decreasing in
+//! `p_vals`, every rejected locus has `|score|` strictly greater than every
+//! non-rejected finite locus; [`SigResult::threshold`] is set to the largest
+//! non-rejected finite `|score|` (or `0.0`/`-1.0` if all loci are rejected;
+//! or `max(|corr_dat|, max(|corr_sim|))` if no locus is rejected) so that
+//! downstream `|score| > threshold` reproduces the exact `{q <= p_value}` set
+//! with a finite, JSON-safe threshold.
+
 use crate::data::{NA, SnpMatrix};
 use crate::error::{Error, Result};
-use crate::rstats::{Ecdf, Sorted, density_grid, order_decreasing, p_adjust_bh, rescale01};
+use crate::rstats::{
+    Ecdf, Sorted, density_grid, harmonic_number, order_decreasing, p_adjust_bh, p_adjust_by,
+    rescale01,
+};
 use rayon::prelude::*;
 
 /// `p.value.correct`.
@@ -63,8 +91,33 @@ pub enum Correction {
     Bonferroni,
     /// `"fdr"`: the (odd) literal port described in the module docs.
     Fdr,
+    /// `"bh"`: Benjamini–Hochberg (1995) step-up FDR control on the per-locus
+    /// p-values (rejects `q <= p_value`).
+    Bh,
+    /// `"by"`: Benjamini–Yekutieli (2001) step-up FDR control under arbitrary
+    /// dependence (`c(m) = sum_{k=1..=m} 1/k`; rejects `q <= p_value`).
+    By,
     /// `FALSE`: no correction.
     None,
+}
+
+impl Correction {
+    /// `true` for the step-up FDR procedures ([`Correction::Bh`] and
+    /// [`Correction::By`]).
+    pub fn is_step_up_fdr(self) -> bool {
+        matches!(self, Correction::Bh | Correction::By)
+    }
+
+    /// Canonical lowercase CLI / report name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Correction::Bonferroni => "bonf",
+            Correction::Fdr => "fdr",
+            Correction::Bh => "bh",
+            Correction::By => "by",
+            Correction::None => "none",
+        }
+    }
 }
 
 /// `p.value.by`.
@@ -149,11 +202,18 @@ impl Default for SigOptions {
 /// echoed inputs).
 #[derive(Clone, Debug)]
 pub struct SigResult {
-    /// `sig.thresh`.
+    /// `sig.thresh`: score threshold on `|score|`.  For [`Correction::Bh`]
+    /// and [`Correction::By`] this is chosen so that `|score| > threshold`
+    /// reproduces the exact `{q <= p_value}` set (see module docs).
     pub threshold: f64,
-    /// `p.vals`: `1 - ecdf(|corr.sim|)(|corr.dat|)` for every locus
-    /// (`NaN` for `NaN` scores).
+    /// `p.vals`: per-locus p-values (`1 - ecdf(|corr.sim|)(|corr.dat|)` in
+    /// [`PValueKind::R`], or Monte Carlo `(1 + #{|sim| >= |score|}) / (N + 1)`
+    /// in [`PValueKind::MonteCarlo`]; `NaN` for `NaN` scores).
     pub p_vals: Vec<f64>,
+    /// Adjusted q-values (`Some` for [`Correction::Bh`] and [`Correction::By`],
+    /// `None` for [`Correction::Bonferroni`], [`Correction::Fdr`] and
+    /// [`Correction::None`]).  `NaN` for `NaN` scores.
+    pub q_vals: Option<Vec<f64>>,
     /// `sig.snps`: 0-based indices of the significant loci, by decreasing
     /// `|score|` (ties in locus order, as R's stable `order`).
     pub sig_indices: Vec<usize>,
@@ -163,13 +223,85 @@ pub struct SigResult {
     pub sig_corrs: Vec<f64>,
     /// `sig.p.vals`.
     pub sig_p_vals: Vec<f64>,
-    /// `1 / length(corr.sim)` (smallest resolvable p-value; p-values listed
-    /// as 0 are below it).  Uses the number of non-`NaN` null scores.
+    /// Adjusted q-values of the significant loci (`Some` iff [`q_vals`](Self::q_vals)
+    /// is `Some`).
+    pub sig_q_vals: Option<Vec<f64>>,
+    /// Smallest resolvable p-value: `1 / (N + 1)` in [`PValueKind::MonteCarlo`],
+    /// `1 / N` in [`PValueKind::R`], where `N` is the number of non-`NaN` null
+    /// scores.
     pub min_p: f64,
     /// Number of `NaN` null scores dropped.
     pub n_nan_sim: usize,
     /// Number of `NaN` observed scores (never significant).
     pub n_nan_dat: usize,
+}
+
+/// Check whether the Monte Carlo p-value floor `1 / (n_null + 1)` limits
+/// step-up FDR resolution at `(correction, level, m)` and return a
+/// human-readable warning if so.
+///
+/// Only applies to [`Correction::Bh`] and [`Correction::By`] under
+/// [`PValueKind::MonteCarlo`] (the `Native` mode); returns `None` for
+/// [`PValueKind::R`], for [`Correction::Bonferroni`] / [`Correction::Fdr`] /
+/// [`Correction::None`] (whose threshold is a score quantile rather than a
+/// p-value cutoff), or when `m == 0` or `n_null == 0`.
+///
+/// `K` loci at the floor are rejected only if `(c * m / K) * floor <= level`
+/// (`c = 1` for BH, `c = H_m` for BY).  Warns if the minimum number of
+/// floor-level loci needed (`k_min = ceil(floor * m * c / level)`) exceeds 1.
+pub fn mc_resolution_warning(
+    correction: Correction,
+    pvalue: PValueKind,
+    level: f64,
+    m: usize,
+    n_null: usize,
+) -> Option<String> {
+    if pvalue != PValueKind::MonteCarlo || m == 0 || n_null == 0 || !(level > 0.0 && level < 1.0) {
+        return None;
+    }
+    let floor = 1.0 / (n_null as f64 + 1.0);
+    match correction {
+        Correction::Bh | Correction::By => {
+            let c = if correction == Correction::By {
+                harmonic_number(m)
+            } else {
+                1.0
+            };
+            let label = if correction == Correction::By {
+                "BY"
+            } else {
+                "BH"
+            };
+            let mut k_min = (floor * (m as f64) * c / level).ceil().max(1.0) as u64;
+            while k_min > 1 && (c * (m as f64) / ((k_min - 1) as f64)) * floor <= level {
+                k_min -= 1;
+            }
+            while k_min < (1u64 << 52) && (c * (m as f64) / (k_min as f64)) * floor > level {
+                k_min += 1;
+            }
+            if k_min > 1 {
+                let needed_1 = ((m as f64) * c / level).ceil() as u64;
+                if k_min > m as u64 {
+                    Some(format!(
+                        "{label}: Monte Carlo p-value floor 1/(N+1) = {floor:.3e} \
+                         (N = {n_null} null loci, m = {m}) is too coarse to reject any locus \
+                         at q <= {level} (need at least {k_min} > {m} floor-level loci); \
+                         increase --n-snps-sim (e.g. >= {needed_1} to allow rejecting 1 locus)"
+                    ))
+                } else {
+                    Some(format!(
+                        "{label}: Monte Carlo p-value floor 1/(N+1) = {floor:.3e} \
+                         (N = {n_null} null loci, m = {m}) requires at least {k_min} \
+                         floor-level loci to reject at q <= {level}; \
+                         increase --n-snps-sim (e.g. >= {needed_1} to allow rejecting 1 locus)"
+                    ))
+                }
+            } else {
+                None
+            }
+        }
+        Correction::Bonferroni | Correction::Fdr | Correction::None => None,
+    }
 }
 
 /// `.get.p.vals(corr.sim, corr.dat, fisher.test = FALSE)`:
@@ -188,7 +320,7 @@ pub fn get_p_vals(corr_sim: &[f64], corr_dat: &[f64]) -> Result<Vec<f64>> {
 
 /// Port of `get.sig.snps(corr.dat, corr.sim, snps.names, test, p.value,
 /// p.value.correct, p.value.by)` for the three treeWAS tests (not
-/// `"fisher"`).
+/// `"fisher"`), extended with [`Correction::Bh`] and [`Correction::By`].
 ///
 /// `names` are the locus names, one per entry of `corr_dat`.
 pub fn get_sig_snps(
@@ -222,72 +354,158 @@ pub fn get_sig_snps(
     let sorted = Sorted::new(&abs_sim)?;
     drop(abs_sim);
     let n_tests = opts.n_tests.max(1);
-    // quantile of |sim| (count) or of the density grid (density)
-    let grid = match opts.by {
-        By::Density => Some(Sorted::new(&density_grid(sorted.as_slice())?.x)?),
-        By::Count => None,
-    };
-    let q = |p: f64| -> Result<f64> {
-        match &grid {
-            None => sorted.quantile7(p),
-            Some(g) => g.quantile7(p),
-        }
-    };
-    let (threshold, ecdf_sim) = match opts.correction {
-        Correction::Bonferroni | Correction::None => {
-            let mut p = opts.p_value;
-            if opts.correction == Correction::Bonferroni {
-                p /= (corr_dat.len() * n_tests) as f64;
-            }
-            let t = q(1.0 - p)?;
-            (t, Ecdf::from_sorted(sorted)?)
-        }
-        Correction::Fdr => {
-            let ecdf_sim = Ecdf::from_sorted(sorted.clone())?;
-            // p.vals <- .get.p.vals(abs(sim), NULL, fisher.test = TRUE)  (lower tail, vs itself)
-            let mut p_vals = ecdf_sim.at_sample_points();
-            p_vals.reverse(); // sort(decreasing = TRUE)
-            let p_fdr = p_adjust_bh(&p_vals, p_vals.len() * n_tests)?;
-            let p_thresh = Sorted::new(&p_fdr)?.quantile7(1.0 - opts.p_value)?;
-            (q(p_thresh)?, ecdf_sim)
-        }
-    };
     let abs_dat: Vec<f64> = corr_dat.par_iter().map(|v| v.abs()).collect();
     let mc = opts.pvalue == PValueKind::MonteCarlo;
-    let tol = if mc {
-        TIE_TOLERANCE * ecdf_sim.max().max(1e-300)
-    } else {
-        0.0
-    };
-    let n_null = ecdf_sim.n() as f64;
-    let p_vals: Vec<f64> = if mc {
-        abs_dat
-            .par_iter()
-            .map(|&a| {
+
+    let (threshold, p_vals, q_vals, mut idx, n_null) = if opts.correction.is_step_up_fdr() {
+        let ecdf_sim = Ecdf::from_sorted(sorted)?;
+        let tol = if mc {
+            TIE_TOLERANCE * ecdf_sim.max().max(1e-300)
+        } else {
+            0.0
+        };
+        let n_null = ecdf_sim.n() as f64;
+        let p_vals: Vec<f64> = if mc {
+            abs_dat
+                .par_iter()
+                .map(|&a| {
+                    if a.is_nan() {
+                        f64::NAN
+                    } else {
+                        (1 + ecdf_sim.count_ge(a - tol)) as f64 / (n_null + 1.0)
+                    }
+                })
+                .collect()
+        } else {
+            ecdf_sim.one_minus_eval(&abs_dat)
+        };
+        let n_valid = corr_dat.len() - n_nan_dat;
+        let m = n_valid * n_tests;
+        let qv = match opts.correction {
+            Correction::Bh => p_adjust_bh(&p_vals, m)?,
+            Correction::By => p_adjust_by(&p_vals, m)?,
+            _ => unreachable!(),
+        };
+        // Reject iff q <= p_value (NaN <= p_value is false).
+        let idx: Vec<usize> = (0..abs_dat.len())
+            .filter(|&i| qv[i] <= opts.p_value)
+            .collect();
+        let threshold = if idx.is_empty() {
+            // No locus rejected: max of observed finite |scores| and max null |score|,
+            // so `|score| > threshold` is false for every locus and threshold is finite.
+            abs_dat
+                .iter()
+                .copied()
+                .filter(|v| !v.is_nan())
+                .fold(ecdf_sim.max(), f64::max)
+        } else {
+            // Because p is non-increasing in |score| and q is non-decreasing in p,
+            // every rejected locus has |score| strictly above every non-rejected finite locus.
+            let mut max_nonrej: Option<f64> = None;
+            let mut min_rej = f64::INFINITY;
+            for (i, &a) in abs_dat.iter().enumerate() {
                 if a.is_nan() {
-                    f64::NAN
-                } else {
-                    (1 + ecdf_sim.count_ge(a - tol)) as f64 / (n_null + 1.0)
+                    continue;
                 }
-            })
-            .collect()
+                if qv[i] <= opts.p_value {
+                    if a < min_rej {
+                        min_rej = a;
+                    }
+                } else {
+                    max_nonrej = Some(match max_nonrej {
+                        Some(cur) => cur.max(a),
+                        None => a,
+                    });
+                }
+            }
+            match max_nonrej {
+                Some(v) => {
+                    debug_assert!(
+                        min_rej > v,
+                        "step-up FDR monotonicity violated: min_rej={min_rej} <= max_nonrej={v}"
+                    );
+                    v
+                }
+                None => {
+                    // All non-NaN loci rejected: finite threshold strictly below min_rej.
+                    if min_rej > 0.0 { 0.0 } else { -1.0 }
+                }
+            }
+        };
+        (threshold, p_vals, Some(qv), idx, n_null)
     } else {
-        ecdf_sim.one_minus_eval(&abs_dat)
+        // quantile of |sim| (count) or of the density grid (density)
+        let grid = match opts.by {
+            By::Density => Some(Sorted::new(&density_grid(sorted.as_slice())?.x)?),
+            By::Count => None,
+        };
+        let q = |p: f64| -> Result<f64> {
+            match &grid {
+                None => sorted.quantile7(p),
+                Some(g) => g.quantile7(p),
+            }
+        };
+        let (threshold, ecdf_sim) = match opts.correction {
+            Correction::Bonferroni | Correction::None => {
+                let mut p = opts.p_value;
+                if opts.correction == Correction::Bonferroni {
+                    p /= (corr_dat.len() * n_tests) as f64;
+                }
+                let t = q(1.0 - p)?;
+                (t, Ecdf::from_sorted(sorted)?)
+            }
+            Correction::Fdr => {
+                let ecdf_sim = Ecdf::from_sorted(sorted.clone())?;
+                // p.vals <- .get.p.vals(abs(sim), NULL, fisher.test = TRUE)  (lower tail, vs itself)
+                let mut p_vals = ecdf_sim.at_sample_points();
+                p_vals.reverse(); // sort(decreasing = TRUE)
+                let p_fdr = p_adjust_bh(&p_vals, p_vals.len() * n_tests)?;
+                let p_thresh = Sorted::new(&p_fdr)?.quantile7(1.0 - opts.p_value)?;
+                (q(p_thresh)?, ecdf_sim)
+            }
+            Correction::Bh | Correction::By => unreachable!(),
+        };
+        let tol = if mc {
+            TIE_TOLERANCE * ecdf_sim.max().max(1e-300)
+        } else {
+            0.0
+        };
+        let n_null = ecdf_sim.n() as f64;
+        let p_vals: Vec<f64> = if mc {
+            abs_dat
+                .par_iter()
+                .map(|&a| {
+                    if a.is_nan() {
+                        f64::NAN
+                    } else {
+                        (1 + ecdf_sim.count_ge(a - tol)) as f64 / (n_null + 1.0)
+                    }
+                })
+                .collect()
+        } else {
+            ecdf_sim.one_minus_eval(&abs_dat)
+        };
+        // which(abs(corr.dat) > thresh): NaN compares false
+        let idx: Vec<usize> = (0..abs_dat.len())
+            .filter(|&i| abs_dat[i] > threshold + tol)
+            .collect();
+        (threshold, p_vals, None, idx, n_null)
     };
-    // which(abs(corr.dat) > thresh): NaN compares false
-    let mut idx: Vec<usize> = (0..abs_dat.len())
-        .filter(|&i| abs_dat[i] > threshold + tol)
-        .collect();
     let sub: Vec<f64> = idx.iter().map(|&i| abs_dat[i]).collect();
     let ord = order_decreasing(&sub);
     idx = ord.iter().map(|&k| idx[k]).collect();
+    let sig_q_vals = q_vals
+        .as_ref()
+        .map(|qv| idx.iter().map(|&i| qv[i]).collect());
     Ok(SigResult {
         threshold,
         sig_names: idx.iter().map(|&i| names[i].clone()).collect(),
         sig_corrs: idx.iter().map(|&i| corr_dat[i]).collect(),
         sig_p_vals: idx.iter().map(|&i| p_vals[i]).collect(),
+        sig_q_vals,
         sig_indices: idx,
         p_vals,
+        q_vals,
         min_p: if mc {
             1.0 / (n_null + 1.0)
         } else {
@@ -443,6 +661,8 @@ pub struct SigTable {
     pub locus: Vec<usize>,
     /// `p.value`.
     pub p_value: Vec<f64>,
+    /// Adjusted q-value (`Some` for [`Correction::Bh`] and [`Correction::By`]).
+    pub q_value: Option<Vec<f64>>,
     /// `score`.
     pub score: Vec<f64>,
     /// Phenotype dependent extra columns.
@@ -463,6 +683,7 @@ impl SigResult {
             names: self.sig_names.clone(),
             locus: self.sig_indices.iter().map(|&i| i + 1).collect(),
             p_value: self.sig_p_vals.clone(),
+            q_value: self.sig_q_vals.clone(),
             score: self.sig_corrs.clone(),
             extra,
         })

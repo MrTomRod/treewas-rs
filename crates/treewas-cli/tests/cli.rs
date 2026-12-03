@@ -405,3 +405,105 @@ fn single_number_n_subs_is_a_one_class_distribution() {
     let s = json(&out.join("summary.json"));
     assert_eq!(s["data"]["n_subs"]["counts"], serde_json::json!([3]));
 }
+
+#[test]
+fn bh_and_by_cli_outputs_and_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // 1) BH on small_binary with n_snps_sim = 10000: recovers the 5 planted loci at q <= 0.01
+    let out_bh = tmp.path().join("bh/");
+    cmd("small_binary", &out_bh)
+        .args(["--p-value-correct", "bh", "--n-snps-sim", "10000"])
+        .assert()
+        .success();
+    let s = json(&out_bh.join("summary.json"));
+    assert_eq!(s["settings"]["p_value_correct"], "bh");
+    let combined: Vec<&str> = s["combined_significant_loci"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(combined, vec!["L0034", "L0113", "L0144", "L0184", "L0250"]);
+    // loci.tsv has <test>.q_value columns and <test>.significant matches q <= 0.01
+    let loci = std::fs::read_to_string(out_bh.join("loci.tsv")).unwrap();
+    let mut lines = loci.lines();
+    let header: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    assert!(header.contains(&"terminal.q_value"), "{header:?}");
+    assert!(header.contains(&"simultaneous.q_value"), "{header:?}");
+    assert!(header.contains(&"subsequent.q_value"), "{header:?}");
+    let q_idx = header
+        .iter()
+        .position(|&c| c == "terminal.q_value")
+        .unwrap();
+    let sig_idx = header
+        .iter()
+        .position(|&c| c == "terminal.significant")
+        .unwrap();
+    let mut n_sig = 0usize;
+    for line in lines {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let q: f64 = cols[q_idx].parse().unwrap();
+        let sig: u8 = cols[sig_idx].parse().unwrap();
+        assert_eq!(sig == 1, q <= 0.01);
+        if sig == 1 {
+            n_sig += 1;
+        }
+    }
+    assert_eq!(n_sig, 5);
+    // significant.tsv has q.value.<test> columns
+    let sig_tsv = std::fs::read_to_string(out_bh.join("significant.tsv")).unwrap();
+    let sig_head: Vec<&str> = sig_tsv.lines().next().unwrap().split('\t').collect();
+    assert!(sig_head.contains(&"q.value.terminal"), "{sig_head:?}");
+    assert!(sig_head.contains(&"q.value.simultaneous"), "{sig_head:?}");
+    assert!(sig_head.contains(&"q.value.subsequent"), "{sig_head:?}");
+    assert_eq!(sig_tsv.lines().count(), 1 + 5);
+
+    // 2) BH on small_binary with default n_snps_sim (3000): floor requires >= 10 hits at q <= 0.01,
+    //    so 0 loci rejected, finite threshold in summary.json, and MC resolution warning present.
+    let out_bh_def = tmp.path().join("bh_default/");
+    cmd("small_binary", &out_bh_def)
+        .args(["--p-value-correct", "bh"])
+        .assert()
+        .success();
+    let s_def = json(&out_bh_def.join("summary.json"));
+    assert_eq!(s_def["tests"]["terminal"]["n_significant"], 0);
+    assert!(s_def["tests"]["terminal"]["threshold"].is_number());
+    let warns: Vec<&str> = s_def["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.contains("BH:") && w.contains("at least 10") && w.contains("--n-snps-sim")),
+        "{warns:?}"
+    );
+
+    // 3) BY in reference-r mode: succeeds and records extension notice
+    let out_by_r = tmp.path().join("by_r/");
+    cmd("small_binary", &out_by_r)
+        .args([
+            "--mode",
+            "reference-r",
+            "--p-value-correct",
+            "by",
+            "--test",
+            "terminal",
+        ])
+        .assert()
+        .success();
+    let s_by = json(&out_by_r.join("summary.json"));
+    assert_eq!(s_by["settings"]["p_value_correct"], "by");
+    assert!(
+        s_by["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n.as_str().unwrap().contains("treewas-rs extension")),
+        "{:?}",
+        s_by["notices"]
+    );
+}
