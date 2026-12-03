@@ -10,7 +10,18 @@ use std::collections::HashMap;
 use super::{NO_PARENT, Order, Tree, reorder_rcpp};
 use crate::error::{Error, Result};
 
-fn first_max(v: &[f64]) -> usize {
+/// Row of the edge leading into each node (`usize::MAX` for the root).  Rows
+/// are unique per child in a valid tree, so this equals
+/// `edge.iter().position(|e| e[1] == x)`.
+fn rows_by_child(t: &Tree) -> Vec<usize> {
+    let mut r = vec![usize::MAX; t.n_nodes()];
+    for (i, e) in t.edge.iter().enumerate() {
+        r[e[1] as usize] = i;
+    }
+    r
+}
+
+pub(super) fn first_max(v: &[f64]) -> usize {
     // R's which.max: first index of the maximum, NaN ignored
     let mut best = 0usize;
     let mut bv = f64::NEG_INFINITY;
@@ -48,11 +59,11 @@ pub(super) fn midpoint(tree: &Tree) -> Result<Tree> {
     let mut t = root_node(tree, tmproot)?;
 
     // el <- numeric(max(edge)); el[edge[,2]] <- edge.length; maxdm <- el[ind]
-    let ind_row = t
-        .edge
-        .iter()
-        .position(|e| e[1] as usize == ind)
-        .ok_or_else(|| Error::InvalidTree("tip without edge".into()))?;
+    let row_of_child = rows_by_child(&t);
+    let ind_row = row_of_child[ind];
+    if ind_row == usize::MAX {
+        return Err(Error::InvalidTree("tip without edge".into()));
+    }
     let maxdm0 = t.edge_length[ind_row];
     t.edge_length[ind_row] = 0.0;
     let maxd1 = t.root_distances();
@@ -74,10 +85,9 @@ pub(super) fn midpoint(tree: &Tree) -> Result<Tree> {
     }
     let right: Vec<usize> = tmp
         .iter()
-        .map(|&x| {
-            edge.iter()
-                .position(|e| e[1] == x)
-                .ok_or_else(|| Error::InvalidTree("broken path to root".into()))
+        .map(|&x| match row_of_child[x as usize] {
+            usize::MAX => Err(Error::InvalidTree("broken path to root".into())),
+            r => Ok(r),
         })
         .collect::<Result<_>>()?;
     let half = maxdm / 2.0;
@@ -120,7 +130,7 @@ pub(super) fn midpoint(tree: &Tree) -> Result<Tree> {
 
 /// Port of `ape::root.phylo(phy, node = newroot)` with `resolve.root = FALSE`
 /// for a root of degree >= 3 (no root edge fusing needed).
-fn root_node(tree: &Tree, newroot: usize) -> Result<Tree> {
+pub(super) fn root_node(tree: &Tree, newroot: usize) -> Result<Tree> {
     let mut phy = tree.clone();
     phy.reorder(Order::Cladewise)?;
     let n = phy.n_tips;
@@ -219,13 +229,12 @@ fn reroot(mut tree: Tree, node: usize) -> Result<Tree> {
         path.push(v);
         v = parent[v as usize];
     }
+    let row_of_child = rows_by_child(&tree);
     let rows: Vec<usize> = path
         .iter()
-        .map(|&x| {
-            tree.edge
-                .iter()
-                .position(|e| e[1] == x)
-                .ok_or_else(|| Error::InvalidTree("broken path to root".into()))
+        .map(|&x| match row_of_child[x as usize] {
+            usize::MAX => Err(Error::InvalidTree("broken path to root".into())),
+            r => Ok(r),
         })
         .collect::<Result<_>>()?;
     for &r in &rows {
@@ -260,73 +269,152 @@ fn reroot(mut tree: Tree, node: usize) -> Result<Tree> {
     Ok(tree)
 }
 
-/// Tip-set key of a split: canonical (smaller) side as a bitset, ties by the
-/// side containing tip 0.  Mirrors the unrooted split identity that
-/// `SHORTwise` + `match` implement.
-fn split_keys(t: &Tree) -> Vec<Vec<u64>> {
+/// Preorder tip positions of `t` with the branch containing tip 0 visited
+/// last at every node, so tip 0 gets position `n - 1`.  In this order the
+/// tips below any node are a contiguous interval, and the side of the
+/// corresponding unrooted split that does *not* contain tip 0 is one too
+/// (a prefix `[0, lo)` when the node is an ancestor of tip 0).
+fn tip_positions(t: &Tree) -> Vec<u32> {
     let n = t.n_tips;
-    let words = n.div_ceil(64);
-    let mut sets = vec![vec![0u64; words]; t.n_nodes()];
-    for (i, s) in sets.iter_mut().enumerate().take(n) {
-        s[i / 64] |= 1 << (i % 64);
-    }
     let parent = t.parents();
-    for v in t.postorder() {
-        let p = parent[v as usize];
-        if p != NO_PARENT {
-            let child = sets[v as usize].clone();
-            for (a, b) in sets[p as usize].iter_mut().zip(child) {
-                *a |= b;
-            }
+    let mut on_path = vec![false; t.n_nodes()];
+    let mut v = 0u32;
+    while v != NO_PARENT {
+        on_path[v as usize] = true;
+        v = parent[v as usize];
+    }
+    let ch = t.children();
+    let mut pos = vec![0u32; n];
+    let mut next = 0u32;
+    let mut stack = vec![t.root()];
+    while let Some(v) = stack.pop() {
+        if (v as usize) < n {
+            pos[v as usize] = next;
+            next += 1;
+            continue;
+        }
+        // pushed so that the path child is popped last
+        for &c in ch[v as usize].iter().filter(|&&c| on_path[c as usize]) {
+            stack.push(c);
+        }
+        for &c in ch[v as usize]
+            .iter()
+            .rev()
+            .filter(|&&c| !on_path[c as usize])
+        {
+            stack.push(c);
         }
     }
-    sets.into_iter()
-        .map(|s| {
-            let c: usize = s.iter().map(|w| w.count_ones() as usize).sum();
-            let complement = |s: &[u64]| -> Vec<u64> {
-                let mut r: Vec<u64> = s.iter().map(|w| !w).collect();
-                if !n.is_multiple_of(64)
-                    && let Some(l) = r.last_mut()
-                {
-                    *l &= (1u64 << (n % 64)) - 1;
-                }
-                r
-            };
-            if c * 2 > n || (c * 2 == n && s[0] & 1 == 0) {
-                complement(&s)
-            } else {
-                s
-            }
-        })
-        .collect()
+    pos
 }
 
-fn popcount(s: &[u64]) -> usize {
-    s.iter().map(|w| w.count_ones() as usize).sum()
+/// Exact identity of the unrooted split induced by every node: the side not
+/// containing tip 0 as an interval `(lo, hi)` of `pos`-positions (`(MAX, -1)`
+/// for the empty side), or `None` if that side is not an interval in this
+/// order, together with the size of the smaller side.  Two nodes (of trees
+/// over the same tips and the same `pos`) induce the same split iff their
+/// intervals are equal, because an interval is determined by its endpoints.
+/// `O(N)` time and memory.
+fn split_intervals(t: &Tree, pos: &[u32]) -> Vec<(Option<(i64, i64)>, usize)> {
+    let n = t.n_tips;
+    let total = t.n_nodes();
+    let ch = t.children();
+    let post: Vec<u32> = t.postorder().collect();
+    let mut smin = vec![i64::MAX; total];
+    let mut smax = vec![-1i64; total];
+    let mut cnt = vec![0usize; total];
+    for i in 0..n {
+        smin[i] = pos[i] as i64;
+        smax[i] = pos[i] as i64;
+        cnt[i] = 1;
+    }
+    for &v in &post {
+        let v = v as usize;
+        for &c in &ch[v] {
+            let c = c as usize;
+            smin[v] = smin[v].min(smin[c]);
+            smax[v] = smax[v].max(smax[c]);
+            cnt[v] += cnt[c];
+        }
+    }
+    // min / max position among tips *outside* each subtree
+    let mut omin = vec![i64::MAX; total];
+    let mut omax = vec![-1i64; total];
+    for &p in post.iter().rev() {
+        let p = p as usize;
+        let (mut m1, mut m2) = (i64::MAX, i64::MAX);
+        let (mut x1, mut x2) = (-1i64, -1i64);
+        for &c in &ch[p] {
+            let c = c as usize;
+            if smin[c] < m1 {
+                m2 = m1;
+                m1 = smin[c];
+            } else if smin[c] < m2 {
+                m2 = smin[c];
+            }
+            if smax[c] > x1 {
+                x2 = x1;
+                x1 = smax[c];
+            } else if smax[c] > x2 {
+                x2 = smax[c];
+            }
+        }
+        for &c in &ch[p] {
+            let c = c as usize;
+            // positions are distinct, so equality identifies the child itself
+            let sib_min = if smin[c] == m1 { m2 } else { m1 };
+            let sib_max = if smax[c] == x1 { x2 } else { x1 };
+            omin[c] = omin[p].min(sib_min);
+            omax[c] = omax[p].max(sib_max);
+        }
+    }
+    let last = n as i64 - 1;
+    (0..total)
+        .map(|v| {
+            let (lo, hi, c) = if smax[v] == last {
+                (omin[v], omax[v], n - cnt[v])
+            } else {
+                (smin[v], smax[v], cnt[v])
+            };
+            let key = if c == 0 {
+                Some((i64::MAX, -1))
+            } else if hi - lo + 1 == c as i64 {
+                Some((lo, hi))
+            } else {
+                None
+            };
+            (key, c.min(n - c))
+        })
+        .collect()
 }
 
 /// `addConfidences.phylo(new, old)` with character labels: every internal
 /// node of `new` gets the label of the first node of `old` that induces the
 /// same unrooted split; trivial splits (one tip or all but one) and
 /// unmatched splits get `NA`, rendered as the string `"NA"`.
-fn support_labels(new: &Tree, old: &Tree, old_labels: &[String]) -> Vec<String> {
+///
+/// Exact and `O(N)` (see [`split_intervals`]); the earlier dense-bitset
+/// formulation is kept in the tests as the reference.
+pub(super) fn support_labels(new: &Tree, old: &Tree, old_labels: &[String]) -> Vec<String> {
     let n = new.n_tips;
-    let old_keys = split_keys(old);
-    let mut first: HashMap<&[u64], usize> = HashMap::new();
-    for (i, k) in old_keys.iter().enumerate() {
-        first.entry(k.as_slice()).or_insert(i);
+    let pos = tip_positions(old);
+    let old_keys = split_intervals(old, &pos);
+    let mut first: HashMap<(i64, i64), usize> = HashMap::new();
+    for (i, (k, _)) in old_keys.iter().enumerate().skip(old.n_tips) {
+        if let Some(k) = k {
+            first.entry(*k).or_insert(i);
+        }
     }
-    let new_keys = split_keys(new);
+    let new_keys = split_intervals(new, &pos);
     (0..new.n_node)
         .map(|j| {
-            let k = &new_keys[n + j];
-            let l = popcount(k);
-            if l == 1 || l + 1 == n || l == n {
+            let (k, l) = &new_keys[n + j];
+            if *l == 1 || l + 1 == n || *l == n {
                 return "NA".to_string();
             }
-            match first.get(k.as_slice()) {
-                Some(&i) if i >= old.n_tips => old_labels[i - old.n_tips].clone(),
-                _ => "NA".to_string(),
+            match k.and_then(|k| first.get(&k)) {
+                Some(&i) => old_labels[i - old.n_tips].clone(),
+                None => "NA".to_string(),
             }
         })
         .collect()

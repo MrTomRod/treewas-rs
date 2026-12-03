@@ -98,6 +98,23 @@ Null planning uses an `O(k log k)` interval tip-sum check rather than materialis
 vector during polymorphism checks. On a 59,353-tip tree with 50,000 simulated loci, this reduced
 the null planning stage from **243 s to 0.32 s** with bit-identical results.
 
+## Tree preprocessing on large and deep trees
+
+`reorder(pruningwise)`, `drop_tips`, `collapse_singles` and the midpoint rooting of an unrooted tree
+with support labels used `O(N^2)` time or memory in `1.1.0` (literal ports of the `ape` loops and a
+dense bitset per node for the label transfer). They now run in `O(N)` / `O(N log N)` and produce
+the same trees. Measured (one run each, `examples/bench_tree`, release build):
+
+| Case | `v1.1.0` | now |
+|---|---|---|
+| `reorder(pruningwise)`, 50,000-tip caterpillar | 5.96 s | 0.010 s |
+| `midpoint`, 50,000-tip unrooted caterpillar | 0.60 s | 0.062 s |
+| `midpoint`, 60,000-tip unrooted tree with bootstrap labels | 1.56 s, 1.80 GB peak RSS | 0.076 s, 46 MB |
+| `drop_tips`, 50 % of a 50,000-tip caterpillar | 0.89 s | 0.044 s |
+
+Now also measured at 1,000,000 tips: `reorder(pruningwise)` 0.73 s, `drop_tips` of 50 % 0.66 s, and
+a 500,000-tip labelled midpoint 1.2 s with 395 MB peak RSS (process total, including parsing).
+
 ## Limitations
 
 One machine, one session, one seed per dataset, and synthetic data (coalescent trees, a simple
