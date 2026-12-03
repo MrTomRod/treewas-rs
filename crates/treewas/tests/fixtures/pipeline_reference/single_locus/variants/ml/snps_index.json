@@ -1,0 +1,1 @@
+{"description":"snps_index[j] = 1-based index (into the unique-pattern columns, in first-occurrence order) of original column j of snps_clean; unique columns = columns of snps_clean at first occurrence.","n_unique":1,"snps_index":[1]}

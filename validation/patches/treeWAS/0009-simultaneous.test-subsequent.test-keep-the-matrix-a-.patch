@@ -1,0 +1,54 @@
+From fe4f419284f39f1eb5104b2235c544e37500a782 Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 04:41:59 +0100
+Subject: [PATCH 09/10] simultaneous.test, subsequent.test: keep the matrix a
+ matrix for a single locus
+
+snps.rec[edges[,1], ] drops to a vector when snps.rec has a single column, and colSums() then stops with
+"'x' must be an array of at least two dimensions". This made the categorical pairwise step (patch 0006,
+which analyses only the significant loci) fail whenever exactly one locus is significant. drop = FALSE.
+---
+ R/simultaneous.test.R | 4 ++--
+ R/subsequent.test.R   | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/R/simultaneous.test.R b/R/simultaneous.test.R
+index ea9cd31..98aa81f 100755
+--- a/R/simultaneous.test.R
++++ b/R/simultaneous.test.R
+@@ -107,7 +107,7 @@ simultaneous.test <- function(snps.reconstruction,
+   if(categorical == FALSE){
+     ## ORIGINAL SCORE 2:
+     ## Get SNPs diffs: ##
+-    snps.diffs <- snps.rec[edges[,1], ] - snps.rec[edges[,2], ]
++    snps.diffs <- snps.rec[edges[,1], , drop=FALSE] - snps.rec[edges[,2], , drop=FALSE]
+     
+     ## Get phen diffs: ##
+     phen.diffs <- phen.rec[edges[,1]] - phen.rec[edges[,2]]
+@@ -123,7 +123,7 @@ simultaneous.test <- function(snps.reconstruction,
+     ## CATEGORICAL SCORE 2:
+     
+     ## Get SNPs diffs: ##
+-    snps.diffs <- snps.rec[edges[,1], ] - snps.rec[edges[,2], ]
++    snps.diffs <- snps.rec[edges[,1], , drop=FALSE] - snps.rec[edges[,2], , drop=FALSE]
+     
+     pairs <- t(combn(unique(phen.rec[!is.na(phen.rec)]), m=2))
+     S2 <- list()
+diff --git a/R/subsequent.test.R b/R/subsequent.test.R
+index 17e0d41..bae5ba4 100755
+--- a/R/subsequent.test.R
++++ b/R/subsequent.test.R
+@@ -109,8 +109,8 @@ subsequent.test <- function(snps.reconstruction,
+       ## Get snps, phen values for ancestral & descendant nodes:
+       Pa <- phen.rec[edges[,1]]
+       Pd <- phen.rec[edges[,2]]
+-      Sa <- snps.rec[edges[,1], ]
+-      Sd <- snps.rec[edges[,2], ]
++      Sa <- snps.rec[edges[,1], , drop=FALSE]
++      Sd <- snps.rec[edges[,2], , drop=FALSE]
+       bl <- tree$edge.length
+ 
+       ## ORIGINAL INTEGRAL-BASED SCORE3 (without edge length):
+-- 
+2.56.1
+

@@ -372,6 +372,33 @@ gen_tiny <- function(n) {
   s
 }
 
+# categorical phenotype (4 levels from the genotypes at two loci) with exactly ONE significant locus
+gen_cat_one_sig <- function() {
+  sim <- suppressWarnings(coalescent.sim(n.ind = 60, n.snps = 100, n.subs = 1, n.snps.assoc = 0, plot = FALSE, seed = 11))
+  snps <- sim$snps; tree <- sim$tree; tree$tip.label <- as.character(tree$tip.label)
+  fr <- colMeans(snps); j <- which(fr > 0.3 & fr < 0.7)[1:2]
+  phen <- c("A", "B", "C", "D")[1 + snps[, j[1]] + 2 * snps[, j[2]]]; names(phen) <- rownames(snps)
+  s <- relabel(list(snps = snps, phen = phen, tree = tree), "q", 1111)
+  colnames(s$snps) <- sprintf("L%d", seq_len(ncol(s$snps)))
+  s$notes <- "coalescent.sim(n.ind=60, n.snps=100, seed=11); 4-level phenotype = 1 + g(L_a) + 2 g(L_b); run with phen.type = 'categorical'; exactly one significant locus."
+  s$extra <- list(loci_used = colnames(s$snps)[j])
+  s
+}
+
+# a snps matrix with a single locus
+gen_single_locus <- function() {
+  sim <- suppressWarnings(coalescent.sim(n.ind = 30, n.snps = 60, n.subs = 1, n.snps.assoc = 3, assoc.prob = 100,
+                                         n.phen.subs = 10, plot = FALSE, seed = 5))
+  tree <- sim$tree; tree$tip.label <- as.character(tree$tip.label)
+  phen <- sim$phen - 1; names(phen) <- names(sim$phen)
+  snps <- sim$snps[, sim$snps.assoc[1], drop = FALSE]
+  s <- relabel(list(snps = snps, phen = phen, tree = tree), "u", 505)
+  colnames(s$snps) <- "L0001"
+  s$notes <- "30 tips, one associated locus (the first planted locus of coalescent.sim seed=5); binary phenotype."
+  s$extra <- list()
+  s
+}
+
 write_dataset <- function(name, d, dir = file.path("validation", "datasets", name)) {
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   tree <- d$tree

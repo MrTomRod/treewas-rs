@@ -17,7 +17,7 @@ import csv, json, math, os, statistics, subprocess, sys, tempfile
 from collections import defaultdict
 
 ROOT = sys.argv[1]
-BIN = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../target/release/treewas")
+BIN = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../target/release/treewas")
 TOL = 1e-9
 
 

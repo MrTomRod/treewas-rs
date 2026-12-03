@@ -179,7 +179,7 @@ first and fall back to `pipeline/<fixture>/`.  Where upstream R fails (`error.js
 Datasets added for the reference patches (inputs in `validation/datasets/`; both fixture sets exist, upstream's may be an
 `error.json`): `midpoint_order` (unrooted tree whose upstream `snp.sim` edge order is invalid), `same_na` (exactly 2 NAs in
 every locus), `monomorphic_cat` (categorical phenotype with constant loci and non-numeric locus names; upstream aborts),
-`multifurcating` (polytomies, no user `n.subs`: upstream's Fitch score is random), `tiny4` / `tiny3` (4 and 3 tips: the
+`multifurcating` (polytomies, no user `n.subs`: upstream's Fitch score is random), `cat_one_sig` (+ variant `numeric_names`: categorical phenotype with exactly one significant locus; upstream crashes with numeric locus names, silently skips the pairwise step otherwise), `single_locus` (+ `ml`: a one-locus snps matrix; upstream fails), `tiny4` / `tiny3` (4 and 3 tips: the
 `sapply` shape quirk, a single internal edge); variants `small_binary/nsubs_single` (`n.subs = 3`: a one-class
 distribution), `categorical/terminal_only` (`test = "terminal"`: upstream's pairwise step needs a reconstruction),
 `continuous/ranked_input` (the phenotype ranked as in the vignette, for `phen_transform = rank`), `many_subs/forced_nsubs`

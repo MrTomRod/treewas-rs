@@ -1,4 +1,4 @@
-From b4798cf004c92f63ca520a49f61a85cd11be2de6 Mon Sep 17 00:00:00 2001
+From ffbecae31a26e87172e5f92a5ea5e84323e40baf Mon Sep 17 00:00:00 2001
 From: treewas-rs <noreply@example.invalid>
 Date: Thu, 3 Dec 2026 03:29:08 +0100
 Subject: [PATCH 3/4] ptree/ancestral.pars: correct ACCTRAN (and POSTORDER)
@@ -6,7 +6,7 @@ Subject: [PATCH 3/4] ptree/ancestral.pars: correct ACCTRAN (and POSTORDER)
 
 ptree() runs Fitch::traverse() on the edge matrix, which treats rows (k, k+1) as the two children of
 node anc[k]. That is only right for binary trees: on a multifurcating tree some nodes are computed from
-the children of other nodes, the sets can come out empty (NaN after normalisation) and the result is
+the children of other nodes, the result is
 not a most parsimonious reconstruction (tree (((a,b,c),d),e), tips 0,0,1,1,0: parent of the polytomy
 and the polytomy get state 1, 3 changes instead of 2). Non-binary trees now use an n-ary
 Fitch-Hartigan down pass and the same ACCTRAN up pass (intersect with the parent if non-empty);

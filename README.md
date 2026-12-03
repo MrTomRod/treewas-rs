@@ -250,7 +250,7 @@ differ from upstream R.
 | 7 | ML reconstruction ties broken at random (depends on the RNG state) | treeWAS 0007 + phangorn 0004 | discrete ML runs at tied nodes |
 | 8 | Numeric phenotypes with more than 2 values are replaced by the dense ranks of their distinct values (a misplaced assignment; the vignette presents ranking as an option) | treeWAS 0008 | continuous and discrete numeric phenotypes: scores 2 and 3, thresholds (about 25 % in the continuous test data set); `--phen-transform rank` gives ranks explicitly |
 | 9 | `phangorn::fitch` on a polytomy resolves it at random (`multi2di`): the substitution count, hence `n.subs` and the null, is not reproducible and can be lower than the exact count | phangorn 0002 | `n.subs`, null distribution for multifurcating trees |
-| 10 | ACCTRAN on multifurcating trees pairs consecutive edge rows as siblings: states from the wrong children, empty sets, `NaN` | phangorn 0003 | scores 2 and 3 on multifurcating trees |
+| 10 | ACCTRAN on multifurcating trees pairs consecutive edge rows as siblings: states from the wrong children, i.e. a non-parsimonious reconstruction | phangorn 0003 | scores 2 and 3 on multifurcating trees |
 | 11 | `ptree` drops to a vector when exactly one edge leads to an internal node (`Not a matrix`) | phangorn 0001 | trees with two internal nodes (runs that fail upstream) |
 
 Item 7 is two patches (the phangorn option and the treeWAS call). Details, reproducers and measured impact:

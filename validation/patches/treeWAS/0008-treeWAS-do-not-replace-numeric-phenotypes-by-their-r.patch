@@ -1,7 +1,8 @@
 From 2d788ad2399daa753a6f88f9cb46c0e732ce4c0a Mon Sep 17 00:00:00 2001
 From: treewas-rs <noreply@example.invalid>
 Date: Thu, 3 Dec 2026 03:37:06 +0100
-Subject: [PATCH 8/8] treeWAS: do not replace numeric phenotypes by their ranks
+Subject: [PATCH 08/10] treeWAS: do not replace numeric phenotypes by their
+ ranks
 
 For a phenotype with more than 2 levels the driver converted a numeric phenotype with
 as.numeric(as.character(phen)) and then, because the next line was outside the else branch,

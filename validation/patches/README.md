@@ -25,6 +25,8 @@ Not patched on purpose (judgement calls, identical in reference and upstream R):
 | 0006 | `treeWAS.R` | categorical phenotypes: aligned contingency tables, pairwise step by locus position, no reconstruction needed for terminal-only runs |
 | 0007 | `reconstruct.R` | deterministic tie breaking in discrete ML (uses the phangorn option of phangorn 0004) |
 | 0008 | `treeWAS.R` | numeric phenotypes are not replaced by their ranks |
+| 0009 | `simultaneous.test.R`, `subsequent.test.R` | single significant locus: keep the matrix a matrix (`drop = FALSE`) |
+| 0010 | `treeWAS.R`, `reconstruct.R` | single-locus snps matrices (`drop = FALSE`) |
 
 ### 0001 consistent ambiguous states (`get.ancestral.pars`)
 
@@ -103,6 +105,22 @@ user choice (`phen.cont.rank`).  Impact (datasets `continuous`, `discrete_numeri
 (terminal 0.477 → 0.604, simultaneous 0.905 → 1.018), the significant sets do not change; `discrete_numeric` is unchanged (its
 levels are 1..5).  `phen_transform = rank` reproduces the old behaviour on ranked input (`continuous/ranked_input`).
 
+### 0009 single significant locus
+
+*Symptom.* With a categorical phenotype and exactly one significant locus the pairwise step stops with `'x' must be an array of
+at least two dimensions` (`colSums(sp.diffs)`): `snps.rec[edges[,1], ]` in `simultaneous.test` / `subsequent.test` drops to a vector
+for a one-column matrix.  Upstream hit it with numeric locus names; with non-numeric names upstream skipped the step silently, so
+patch 0006 (which runs the step) exposed it.  Reproducer `0009-reproducer.R` (before: `Error` for both name kinds; after: ok, six
+pairs).  *Fix.* `drop = FALSE` in the three subsets.  The other subsets of the pairwise and result-table blocks
+(`snps[rows, snps.sig, drop=FALSE]`, `snps.sim[...]`, reconstructions, `snps.tk`) already keep their dimensions.
+
+### 0010 single-locus snps matrix
+
+*Symptom.* `treeWAS()` fails for a snps matrix with one locus (`Unable to rearrange snps such that rownames(snps) match ...`, then
+`length of 'dimnames' [1] not equal to array extent`): row/column subsets (`snps[ord, ]`, `snps[-which(..), ]`, `snps.rec[, index]`,
+`t(snps.rec[, seq(2, ...)])` in `get.ancestral.pars`, the chunk subsets) drop to a vector.  `drop = FALSE` on those one-line
+subsets (parsimony and ML checked, `0010-reproducer.R`; 12 of the 18 reference-R failures of the 280-dataset differential run).
+
 ## phangorn 2.12.1
 
 Upstream status checked 2026-12-03: CRAN 2.12.1 is current; GitHub master (3.0.0 development) still has
@@ -147,7 +165,7 @@ score, per pattern or in total as requested.  (`parsimony()` already routes non-
 ### 0003 `ptree` on multifurcating trees
 
 The bit-parallel `Fitch::traverse` treats consecutive edge rows as the two children of a node: on non-binary trees nodes are
-computed from other nodes' children (empty sets, `NaN`, not most parsimonious).  Non-binary trees now use an n-ary Fitch-Hartigan
+computed from other nodes' children; the reproducible symptom is a non-parsimonious reconstruction.  Non-binary trees now use an n-ary Fitch-Hartigan
 down pass and the same ACCTRAN up pass; binary trees keep the fast path.  (MPR via `sankoffMPR` was not examined.)
 
 ### 0004 deterministic ML ties

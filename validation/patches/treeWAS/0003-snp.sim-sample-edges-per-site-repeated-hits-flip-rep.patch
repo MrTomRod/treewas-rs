@@ -1,7 +1,7 @@
 From 453300160a79b2b858dec1049500c5d0928b285f Mon Sep 17 00:00:00 2001
 From: treewas-rs <noreply@example.invalid>
 Date: Thu, 3 Dec 2026 03:25:17 +0100
-Subject: [PATCH 3/7] snp.sim: sample edges per site; repeated hits flip
+Subject: [PATCH 03/10] snp.sim: sample edges per site; repeated hits flip
  repeatedly; no sapply shape changes
 
 * The max(n.mts) > l.edge branch reset 'snps.loci <- list()' inside the loop, so only the

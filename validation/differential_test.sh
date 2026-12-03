@@ -1,7 +1,7 @@
 #!/bin/sh
 # Randomised differential test of the Rust CLI against R (needs podman and both images; NOT part of `cargo test`).
 #
-#   validation/differential_test.sh [N] [workdir]
+#   [DIFF_BIN=path/to/treewas] validation/differential_test.sh [N] [workdir]
 #
 # N random datasets (default 140, spread over the profiles binary, binaryL, unrooted, multi, cont, cat, mixed) are
 # generated and run through
@@ -34,4 +34,4 @@ for prof in sorted(os.listdir(root)):
         link = os.path.join(flat, f"case_{prof}_{c}")
         if not os.path.exists(link): os.symlink(os.path.abspath(os.path.join(p, c)), link)
 PY
-python3 validation/differential/compare.py "$WORK/all"
+python3 validation/differential/compare.py "$WORK/all" ${DIFF_BIN:-}

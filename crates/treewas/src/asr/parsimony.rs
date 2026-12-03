@@ -27,7 +27,7 @@
 //! * **Multifurcations (bug in R).** `pace` does not resolve polytomies and
 //!   the C++ down pass pairs edge rows `(k, k+1)` regardless of their
 //!   parent, so on a non-binary tree nodes receive sets computed from the
-//!   wrong children (possibly empty → `NaN` after normalisation).
+//!   wrong children (a non-parsimonious reconstruction; empty sets were never observed in random tests).
 //!   [`PolytomyMode::Exact`] (default) fixes this with the exact n-ary
 //!   Fitch–Hartigan rule (identical to R on binary trees, including ape's
 //!   trifurcating root convention); [`PolytomyMode::StrictR`] replays R's

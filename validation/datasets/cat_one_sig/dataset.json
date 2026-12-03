@@ -1,0 +1,1 @@
+{"name":"cat_one_sig","notes":["coalescent.sim(n.ind=60, n.snps=100, seed=11); 4-level phenotype = 1 + g(L_a) + 2 g(L_b); run with phen.type = 'categorical'; exactly one significant locus."],"n_individuals":60,"n_loci":100,"loci_used":["L6","L12"]}

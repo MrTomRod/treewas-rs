@@ -168,6 +168,26 @@ const CASES: &[Case] = &[
         up: Up::Error,
     },
     Case {
+        fixture: "cat_one_sig",
+        dataset: "cat_one_sig",
+        up: Up::Exact,
+    },
+    Case {
+        fixture: "cat_one_sig/variants/numeric_names",
+        dataset: "cat_one_sig",
+        up: Up::Error,
+    },
+    Case {
+        fixture: "single_locus",
+        dataset: "single_locus",
+        up: Up::Error,
+    },
+    Case {
+        fixture: "single_locus/variants/ml",
+        dataset: "single_locus",
+        up: Up::Error,
+    },
+    Case {
         fixture: "example",
         dataset: "example",
         up: Up::Exact,
@@ -201,6 +221,10 @@ fn load(case: &Case, mode: Mode) -> Loaded {
         d.join("snps.tsv")
     };
     let mut snps = read_snp_matrix(&snps_file, &SnpReadOptions::default()).unwrap();
+    if case.fixture.ends_with("numeric_names") {
+        let names: Vec<String> = (1..=snps.n_cols()).map(|i| i.to_string()).collect();
+        snps = SnpMatrix::new(snps.row_names().to_vec(), names, snps.as_slice().to_vec()).unwrap();
+    }
     if case.fixture.ends_with("named_loci") {
         let names: Vec<String> = (1..=snps.n_cols()).map(|i| format!("L{i:04}")).collect();
         snps = SnpMatrix::new(snps.row_names().to_vec(), names, snps.as_slice().to_vec()).unwrap();

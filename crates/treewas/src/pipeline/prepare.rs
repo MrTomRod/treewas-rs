@@ -208,6 +208,13 @@ pub(crate) fn prepare(
     if keep_cols.len() != snps.n_cols() {
         snps = snps.select_cols(&keep_cols)?;
     }
+    if opts.mode.is_upstream() && snps.n_cols() == 1 {
+        return Err(Error::InvalidData(
+            "upstream R: Unable to rearrange snps (a snps matrix with a single locus is \
+             dropped to a vector)"
+                .into(),
+        ));
+    }
     if snps.n_cols() == 0 {
         return Err(Error::InvalidData(
             "no loci left after removing missing data".into(),

@@ -182,6 +182,13 @@ pub(crate) fn run_pairwise(
     if sig.is_empty() {
         return Ok(None);
     }
+    if inp.strict && sig.len() == 1 {
+        return Err(Error::InvalidData(
+            "upstream R: 'x' must be an array of at least two dimensions (the pairwise step \
+             fails with exactly one significant locus)"
+                .into(),
+        ));
+    }
     let n = inp.tree.n_tips;
     let nn = inp.tree.n_nodes();
     // ---- labels

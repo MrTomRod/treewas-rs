@@ -1,8 +1,8 @@
 From 816fe233b40e016e07293e6a04440fc384a23534 Mon Sep 17 00:00:00 2001
 From: treewas-rs <noreply@example.invalid>
 Date: Thu, 3 Dec 2026 03:25:42 +0100
-Subject: [PATCH 5/7] categorical scores: no error on a monomorphic locus; NaN
- null scores are left out of the null
+Subject: [PATCH 05/10] categorical scores: no error on a monomorphic locus;
+ NaN null scores are left out of the null
 
 * terminal.test/subsequent.test (categorical = TRUE): chisq.test() stops with "'x' and 'y' must have
   at least 2 levels" when a locus (real or simulated, after NA masking) has a single genotype, which
