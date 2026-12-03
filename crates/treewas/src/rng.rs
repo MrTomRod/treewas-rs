@@ -570,6 +570,12 @@ impl SortedProbs {
         })
     }
 
+    /// Sorted normalised probabilities, the matching permutation (0-based
+    /// original indices) and the number of positive probabilities.
+    pub fn parts(&self) -> (&[f64], &[usize], usize) {
+        (&self.p, &self.perm, self.n_positive)
+    }
+
     /// Number of categories.
     pub fn len(&self) -> usize {
         self.p.len()
