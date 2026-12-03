@@ -1,0 +1,93 @@
+From 816fe233b40e016e07293e6a04440fc384a23534 Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 03:25:42 +0100
+Subject: [PATCH 5/7] categorical scores: no error on a monomorphic locus; NaN
+ null scores are left out of the null
+
+* terminal.test/subsequent.test (categorical = TRUE): chisq.test() stops with "'x' and 'y' must have
+  at least 2 levels" when a locus (real or simulated, after NA masking) has a single genotype, which
+  aborted the whole treeWAS() run. Such a locus has no association: score 0.
+* get.sig.snps: with NaN in corr.sim (e.g. correct.prop = TRUE and a monomorphic simulated locus)
+  quantile()/density() stop. The NaN null scores are now ignored for threshold and p-values.
+---
+ R/get.sig.snps.R    |  7 ++++++-
+ R/subsequent.test.R |  2 +-
+ R/terminal.test.R   |  2 +-
+ R/utils.R           | 13 +++++++++++++
+ 4 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/R/get.sig.snps.R b/R/get.sig.snps.R
+index 51e9dd0..198ba29 100755
+--- a/R/get.sig.snps.R
++++ b/R/get.sig.snps.R
+@@ -358,6 +358,11 @@ get.sig.snps <- function(corr.dat,
+ 
+   n.tests <- length(test)
+ 
++  ## NA/NaN null scores (e.g. correct.prop = TRUE with a monomorphic simulated locus) cannot be ranked
++  ## (quantile() and density() stop): leave them out of the null distribution.
++  corr.sim.all <- corr.sim
++  corr.sim <- corr.sim[!is.na(corr.sim)]
++
+   ############################
+   ## HANDLE P.VALUE OPTIONS ##
+   ############################
+@@ -463,7 +468,7 @@ get.sig.snps <- function(corr.dat,
+   #################
+ 
+   out <- list(corr.dat,
+-               corr.sim,
++               corr.sim.all,
+                p.vals,
+                thresh,
+                sig.snps.names,
+diff --git a/R/subsequent.test.R b/R/subsequent.test.R
+index 65bba06..17e0d41 100755
+--- a/R/subsequent.test.R
++++ b/R/subsequent.test.R
+@@ -127,7 +127,7 @@ subsequent.test <- function(snps.reconstruction,
+   }else{
+     ## CATEGORICAL SCORE 3 (Phi):
+     score3 <- suppressWarnings(sqrt(sapply(c(1:ncol(Sx)), function(e)
+-      chisq.test(x=Px, y=Sx[,e], correct=F)$statistic)/length(Px)))
++      .chisq.stat(x=Px, y=Sx[,e]))/length(Px)))
+   }
+ 
+   # score3 <- abs(score3)
+diff --git a/R/terminal.test.R b/R/terminal.test.R
+index a94d7e2..949b802 100755
+--- a/R/terminal.test.R
++++ b/R/terminal.test.R
+@@ -109,7 +109,7 @@ terminal.test <- function(snps,
+   }else{
+     ## CATEGORICAL SCORE 1 (Phi):
+     score1 <- suppressWarnings(sqrt(sapply(c(1:ncol(Sd)), function(e)
+-      chisq.test(x=Pd, y=Sd[,e], correct=F)$statistic)/length(Pd)))
++      .chisq.stat(x=Pd, y=Sd[,e]))/length(Pd)))
+   }
+ 
+   # score1 <- abs(score1)
+diff --git a/R/utils.R b/R/utils.R
+index ee22a08..1ef68a6 100755
+--- a/R/utils.R
++++ b/R/utils.R
+@@ -935,3 +935,16 @@ selectBiallelicSNP <- function(x, DNA=TRUE){
+     return(FALSE)
+   }
+ } # end getFixed
++
++
++#################
++## .chisq.stat ##
++#################
++## Chi-squared statistic of the contingency table of x and y (no continuity correction), as used by the
++## categorical scores. chisq.test() stops with an error if x or y has fewer than 2 levels (e.g. a
++## monomorphic locus), which aborted the whole analysis; there is no association then: statistic 0.
++.chisq.stat <- function(x, y){
++  ok <- !is.na(x) & !is.na(y)
++  if(length(unique(x[ok])) < 2 || length(unique(y[ok])) < 2) return(0)
++  chisq.test(x=x, y=y, correct=FALSE)$statistic
++}
+-- 
+2.56.1
+

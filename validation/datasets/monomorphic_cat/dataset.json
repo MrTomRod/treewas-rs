@@ -1,0 +1,1 @@
+{"name":"monomorphic_cat","notes":["coalescent.sim(n.ind=36, n.snps=60, n.snps.assoc=4, seed=77) + 3 constant loci (last 3 columns: all 0, all 1, all 1 with 2 NAs).","3-level string phenotype (red/green/blue); run with phen.type = 'categorical'."],"n_individuals":36,"n_loci":63,"constant_loci":["L0061","L0062","L0063"]}

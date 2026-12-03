@@ -1,0 +1,35 @@
+From 0eac42ef162264c059e41b3820b54c48cb6265f7 Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 03:25:42 +0100
+Subject: [PATCH 4/7] treeWAS: NA pattern of the simulated snps when all loci
+ have the same number of NAs
+
+The NA positions of the real loci were collected with sapply(), which returns a
+matrix instead of a list when every locus has the same number k > 1 of NAs; the
+following flat indexing then copied a wrong pattern (e.g. only 1 NA per simulated
+locus instead of 2). Use lapply().
+---
+ R/treeWAS.R | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/R/treeWAS.R b/R/treeWAS.R
+index 9d50562..78c0c75 100755
+--- a/R/treeWAS.R
++++ b/R/treeWAS.R
+@@ -1908,9 +1908,11 @@ treeWAS <- function(snps,
+     if(any(is.na(snps))){
+       ss.nr <- nrow(snps.sim)
+       ## Get NA row indices for each column; add column multiplier to get matrix index:
+-      NA.tab <- sapply(c(1:ncol(snps)), function(e) which(is.na(snps[,e])))
++      ## (lapply, not sapply: sapply() simplifies to a matrix when every locus has the same
++      ## number k > 1 of NAs, and the flat indexing below then gave a wrong NA pattern)
++      NA.tab <- lapply(c(1:ncol(snps)), function(e) which(is.na(snps[,e])))
+       NA.tab <- rep(NA.tab, ceiling(ncol(snps.sim)/ncol(snps)))[1:ncol(snps.sim)]
+-      col.inds <- sapply(c(1:length(NA.tab)), function(e) NA.tab[[e]]+((e-1)*ss.nr))
++      col.inds <- lapply(c(1:length(NA.tab)), function(e) NA.tab[[e]]+((e-1)*ss.nr))
+       snps.sim[unlist(col.inds)] <- NA
+     }
+     ### ###  ### ###  ### ###  ### ###  ### ###  ### ###### ###  ### ###  ### ##
+-- 
+2.56.1
+

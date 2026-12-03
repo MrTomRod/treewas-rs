@@ -268,6 +268,110 @@ gen_many_subs <- function() {
 }
 
 # ---- writing ----------------------------------------------------------------
+# ---- 9-14. datasets that exercise the bugs fixed in the reference R (validation/patches) ----------------
+# Tree preparation of treeWAS(): reorder(pruningwise) + midpoint() (if unrooted) + the edge order of snp.sim.
+x_topdown_valid <- function(tree) {
+  tree <- ape::reorder.phylo(tree, "pruningwise")
+  if (!ape::is.rooted(tree)) tree <- phangorn::midpoint(tree)
+  tree <- ape::reorder.phylo(tree, "pruningwise")
+  ix <- min(tree$edge[, 1]):max(tree$edge[, 1])
+  x <- unlist(sapply(seq_along(ix), function(e) which(tree$edge[, 1] == ix[e])))
+  seen <- rep(FALSE, max(tree$edge)); seen[setdiff(tree$edge[, 1], tree$edge[, 2])] <- TRUE
+  ok <- TRUE
+  for (i in x) { if (!seen[tree$edge[i, 1]]) ok <- FALSE; seen[tree$edge[i, 2]] <- TRUE }
+  ok
+}
+
+# unrooted tree (-> midpoint) for which snp.sim's parent-id edge order is NOT a valid root-to-tips order
+gen_midpoint_order <- function() {
+  for (seed in 1:500) {
+    sim <- suppressWarnings(coalescent.sim(n.ind = 30, n.snps = 240, n.subs = 1, n.snps.assoc = 4,
+                                           assoc.prob = 100, n.phen.subs = 12, plot = FALSE, seed = seed))
+    tree <- sim$tree; tree$tip.label <- as.character(tree$tip.label)
+    tree <- ape::unroot(tree)
+    if (!ape::is.rooted(tree) && !x_topdown_valid(tree)) break
+  }
+  stopifnot(!x_topdown_valid(tree))
+  phen <- sim$phen - 1; names(phen) <- names(sim$phen)
+  s <- relabel(list(snps = sim$snps, phen = phen, tree = tree), "o", 909)
+  s$snps <- colnames_loci(s$snps)
+  s$notes <- c(sprintf("coalescent.sim(n.ind=30, n.snps=240, n.snps.assoc=4, seed=%d), tree unrooted (trifurcating root).", seed),
+               "After midpoint() parent node ids are not all smaller than child ids: upstream snp.sim's edge order (sorted by parent id) is not a valid root-to-tips order.")
+  s$extra <- list(coalescent_seed = seed, snps_assoc = sprintf("L%04d", sim$snps.assoc))
+  s
+}
+
+# every locus has exactly 2 NAs (sapply() in the NA masking of the simulated snps returns a matrix)
+gen_same_na <- function() {
+  sim <- suppressWarnings(coalescent.sim(n.ind = 24, n.snps = 40, n.subs = 1, n.snps.assoc = 3,
+                                         assoc.prob = 100, n.phen.subs = 8, plot = FALSE, seed = 123))
+  tree <- sim$tree; tree$tip.label <- as.character(tree$tip.label)
+  phen <- sim$phen - 1; names(phen) <- names(sim$phen)
+  snps <- sim$snps
+  set.seed(1230)
+  for (j in seq_len(ncol(snps))) snps[sample(nrow(snps), 2), j] <- NA
+  s <- relabel(list(snps = snps, phen = phen, tree = tree), "e", 1230)
+  s$snps <- colnames_loci(s$snps)
+  s$notes <- "coalescent.sim(n.ind=24, n.snps=40, n.snps.assoc=3, seed=123); exactly 2 NAs (random rows) in EVERY locus."
+  s$extra <- list(snps_assoc = sprintf("L%04d", sim$snps.assoc))
+  s
+}
+
+# categorical phenotype with constant loci and non-numeric locus names
+gen_monomorphic_cat <- function() {
+  sim <- suppressWarnings(coalescent.sim(n.ind = 36, n.snps = 60, n.subs = 1, n.snps.assoc = 4,
+                                         assoc.prob = 100, n.phen.subs = 10, plot = FALSE, seed = 77))
+  tree <- sim$tree; tree$tip.label <- as.character(tree$tip.label)
+  b <- sim$phen - 1
+  lev <- multi_level_phen(tree, b, seed = 707, k = 3)
+  stopifnot(length(unique(lev)) == 3, min(table(lev)) >= 3)
+  phen <- c("red", "green", "blue")[lev]; names(phen) <- names(lev)
+  snps <- cbind(sim$snps, const0 = 0, const1 = 1, constNA = c(1, 1, NA, NA, rep(1, nrow(sim$snps) - 4)))
+  s <- relabel(list(snps = snps, phen = phen, tree = tree), "c", 707)
+  colnames(s$snps) <- sprintf("L%04d", seq_len(ncol(s$snps)))
+  s$notes <- c("coalescent.sim(n.ind=36, n.snps=60, n.snps.assoc=4, seed=77) + 3 constant loci (last 3 columns: all 0, all 1, all 1 with 2 NAs).",
+               "3-level string phenotype (red/green/blue); run with phen.type = 'categorical'.")
+  s$extra <- list(constant_loci = tail(colnames(s$snps), 3))
+  s
+}
+
+# rooted tree with polytomies (one with 4 children), binary phenotype, NO user n.subs
+gen_multifurcating <- function() {
+  sim <- suppressWarnings(coalescent.sim(n.ind = 30, n.snps = 200, n.subs = 1, n.snps.assoc = 4,
+                                         assoc.prob = 100, n.phen.subs = 10, plot = FALSE, seed = 321))
+  tree <- sim$tree; tree$tip.label <- as.character(tree$tip.label)
+  n <- length(tree$tip.label)
+  set.seed(3210)
+  ie <- which(tree$edge[, 2] > n)
+  ie <- ie[tree$edge[ie, 1] != n + 1]          # not the edges at the root
+  drop <- sample(ie, 6)
+  tree$edge.length[drop] <- 0
+  tree <- ape::di2multi(tree, tol = 1e-12)
+  stopifnot(!ape::is.binary(tree), ape::is.rooted(tree))
+  phen <- sim$phen - 1; names(phen) <- names(sim$phen)
+  s <- relabel(list(snps = sim$snps, phen = phen, tree = tree), "f", 3210)
+  s$snps <- colnames_loci(s$snps)
+  s$notes <- c("coalescent.sim(n.ind=30, n.snps=200, n.snps.assoc=4, seed=321) with 6 internal edges collapsed (di2multi): rooted tree with polytomies.",
+               "Run WITHOUT a user n.subs: upstream phangorn::fitch resolves the polytomies randomly.")
+  s$extra <- list(n_nodes = tree$Nnode, snps_assoc = sprintf("L%04d", sim$snps.assoc))
+  s
+}
+
+# tiny trees: 4 tips (all internal edges hit equally often) and 3 tips (a single internal edge)
+gen_tiny <- function(n) {
+  tree <- if (n == 4) ape::read.tree(text = "((t1:1,t2:1):1,(t3:1,t4:1):1);") else ape::read.tree(text = "((t1:1,t2:1):1,t3:1);")
+  set.seed(40 + n)
+  snps <- matrix(0, n, 40, dimnames = list(tree$tip.label, NULL))
+  for (j in seq_len(40)) { repeat { v <- sample(0:1, n, replace = TRUE); if (length(unique(v)) == 2) break }; snps[, j] <- v }
+  phen <- setNames(if (n == 4) c(0, 0, 1, 1) else c(0, 0, 1), tree$tip.label)
+  s <- list(snps = snps, phen = phen, tree = tree)
+  s <- relabel(s, "t", 400 + n)
+  s$snps <- colnames_loci(s$snps)
+  s$notes <- sprintf("%d tips, 40 random polymorphic loci; phen follows the tree.", n)
+  s$extra <- list()
+  s
+}
+
 write_dataset <- function(name, d, dir = file.path("validation", "datasets", name)) {
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   tree <- d$tree

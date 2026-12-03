@@ -1,0 +1,1 @@
+{"name":"multifurcating","notes":["coalescent.sim(n.ind=30, n.snps=200, n.snps.assoc=4, seed=321) with 6 internal edges collapsed (di2multi): rooted tree with polytomies.","Run WITHOUT a user n.subs: upstream phangorn::fitch resolves the polytomies randomly."],"n_individuals":30,"n_loci":200,"n_nodes":23,"snps_assoc":["L0058","L0077","L0088","L0182"]}

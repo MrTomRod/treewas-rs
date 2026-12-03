@@ -44,7 +44,8 @@ patched_fun <- function(file, fname, patches) {
 }
 
 make_patched_snp_sim <- function() {
-  patched_fun("snp.sim.R", "snp.sim", list(
+  txt <- paste(readLines(file.path(REF_R_DIR, "snp.sim.R"), warn = FALSE), collapse = "\n")
+  common <- list(
     list(anchor = "gen.root <- sample(c(TRUE, FALSE), gen.size, replace=TRUE)",
          replacement = paste0("gen.root <- sample(c(TRUE, FALSE), gen.size, replace=TRUE)\n",
                               "  .CAP$gen.root <- gen.root; .CAP$x <- x; .CAP$edge <- tree$edge; .CAP$tree_in_snp_sim <- tree")),
@@ -52,21 +53,35 @@ make_patched_snp_sim <- function() {
          replacement = ".CAP$dist.prop <- dist.prop\n      ## make n.mts, a vector of length ncol(snps)"),
     list(anchor = "l.edge <- length(tree$edge.length)",
          replacement = ".CAP$n.mts <- n.mts; .CAP$gen.size <- gen.size; .CAP$polyfix_seed0 <- seed\n  l.edge <- length(tree$edge.length)"),
-    list(anchor = "if(max(n.mts) > l.edge){",
-         replacement = ".CAP$branch_max_n_mts_gt_l_edge <- (max(n.mts) > l.edge)\n  if(max(n.mts) > l.edge){"),
-    # first occurrence: the logical (edge x locus) matrix of the initial draw
-    list(anchor = "snps.loci <- sapply(c(1:nrow(snps.loci)),", expect = 2, which = 1,
-         replacement = ".CAP$loci_init <- snps.loci\n  snps.loci <- sapply(c(1:nrow(snps.loci)),"),
-    # second occurrence: inside the while loop (redraw of non-polymorphic loci)
-    list(anchor = "snps.loci <- sapply(c(1:nrow(snps.loci)),", expect = 2, which = 2,
-         replacement = paste0(
-           ".CAP$iters[[length(.CAP$iters) + 1]] <- list(seed_i = if(!is.null(seed)) seed.i else NA, ",
-           "toRepeat = toRepeat, n_mts = n.mts[toRepeat], ",
-           "replace = (max(n.mts[toRepeat]) > length(tree$edge.length)), loci = snps.loci)\n",
-           "    snps.loci <- sapply(c(1:nrow(snps.loci)),")),
     list(anchor = "while(length(toRepeat) > 0){",
-         replacement = ".CAP$toRepeat0 <- toRepeat; .CAP$iters <- list()\n  while(length(toRepeat) > 0){")
-  ))
+         replacement = ".CAP$toRepeat0 <- toRepeat; .CAP$iters <- list()\n  while(length(toRepeat) > 0){"))
+  if (grepl(".sim.draw.edges(n.mts, l.edge", txt, fixed = TRUE)) {
+    # reference (patched) snp.sim: per-edge lists of loci (repeats kept)
+    spec <- c(common, list(
+      list(anchor = "  snps.loci <- .sim.edge.loci(.sim.draw.edges(n.mts, l.edge, tree$edge.length), l.edge)\n",
+           replacement = paste0("  .CAP$branch_max_n_mts_gt_l_edge <- (max(n.mts) > l.edge)\n",
+                                "  snps.loci <- .sim.edge.loci(.sim.draw.edges(n.mts, l.edge, tree$edge.length), l.edge)\n",
+                                "  .CAP$loci_init <- snps.loci\n")),
+      list(anchor = "    snps.loci <- .sim.edge.loci(.sim.draw.edges(n.mts[toRepeat], l.edge, tree$edge.length), l.edge)\n",
+           replacement = paste0("    snps.loci <- .sim.edge.loci(.sim.draw.edges(n.mts[toRepeat], l.edge, tree$edge.length), l.edge)\n",
+                                "    .CAP$iters[[length(.CAP$iters) + 1]] <- list(seed_i = if(!is.null(seed)) seed.i else NA, ",
+                                "toRepeat = toRepeat, n_mts = n.mts[toRepeat], replace = any(n.mts[toRepeat] > l.edge), loci = snps.loci)\n"))))
+  } else {
+    spec <- c(common, list(
+      list(anchor = "if(max(n.mts) > l.edge){",
+           replacement = ".CAP$branch_max_n_mts_gt_l_edge <- (max(n.mts) > l.edge)\n  if(max(n.mts) > l.edge){"),
+      # first occurrence: the logical (edge x locus) matrix of the initial draw
+      list(anchor = "snps.loci <- sapply(c(1:nrow(snps.loci)),", expect = 2, which = 1,
+           replacement = ".CAP$loci_init <- snps.loci\n  snps.loci <- sapply(c(1:nrow(snps.loci)),"),
+      # second occurrence: inside the while loop (redraw of non-polymorphic loci)
+      list(anchor = "snps.loci <- sapply(c(1:nrow(snps.loci)),", expect = 2, which = 2,
+           replacement = paste0(
+             ".CAP$iters[[length(.CAP$iters) + 1]] <- list(seed_i = if(!is.null(seed)) seed.i else NA, ",
+             "toRepeat = toRepeat, n_mts = n.mts[toRepeat], ",
+             "replace = (max(n.mts[toRepeat]) > length(tree$edge.length)), loci = snps.loci)\n",
+             "    snps.loci <- sapply(c(1:nrow(snps.loci)),"))))
+  }
+  patched_fun("snp.sim.R", "snp.sim", spec)
 }
 
 make_patched_asr <- function() {

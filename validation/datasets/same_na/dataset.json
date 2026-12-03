@@ -1,0 +1,1 @@
+{"name":"same_na","notes":["coalescent.sim(n.ind=24, n.snps=40, n.snps.assoc=3, seed=123); exactly 2 NAs (random rows) in EVERY locus."],"n_individuals":24,"n_loci":40,"snps_assoc":["L0014","L0015","L0031"]}

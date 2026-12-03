@@ -1,0 +1,38 @@
+From 2e26af15609d1be14011ef2b42f83e5f6db9d8e1 Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 03:28:44 +0100
+Subject: [PATCH 2/4] fitch: deterministic, exact score for multifurcating
+ trees
+
+fitch() resolved a non-binary tree with multi2di(tree), whose default is random = TRUE: the parsimony
+score depended on the RNG state (set.seed() before the call changes it), and a random binary resolution
+can have a lower score than the multifurcating tree it came from (star tree with tips 0,0,1,1: 2 for the
+tree, 1 for the resolution ((a,b),(c,d))). Non-binary trees now use sankoff() (unit costs; ambiguous
+tips are free), which handles polytomies natively and returns the same quantity (per site pattern or
+total, as requested). Binary trees still use the bit-parallel algorithm.
+---
+ R/fitch64.R | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/R/fitch64.R b/R/fitch64.R
+index 95604ab..63c5599 100644
+--- a/R/fitch64.R
++++ b/R/fitch64.R
+@@ -33,6 +33,14 @@ init_fitch <- function(obj, parsinfo=FALSE, order=FALSE, m=4L, ...){
+ #' @rdname parsimony
+ #' @export
+ fitch <- function(tree, data, site = "pscore"){
++  ## The bit-parallel algorithm needs a binary tree. A multifurcating tree used to be resolved with
++  ## multi2di(), i.e. RANDOMLY (random = TRUE), so the score depended on the state of the random number
++  ## generator (and a resolved tree can have a lower score than the tree itself). Use the exact
++  ## (Sankoff, unit costs = Fitch-Hartigan) score of the tree as given instead.
++  if(inherits(tree, "phylo") && !is.binary(tree))
++    return(sankoff(tree, data, site = if(site == "pscore") "pscore" else "site"))
++  if(inherits(tree, "multiPhylo") && any(!is.binary(tree)))
++    return(sapply(tree, fitch, data, site))
+   if(any(!is.binary(tree))) tree <- multi2di(tree)
+   tree <- reorder(tree, "postorder")
+   nr <- attr(data, "nr")
+-- 
+2.56.1
+

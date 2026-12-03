@@ -1,0 +1,293 @@
+From 453300160a79b2b858dec1049500c5d0928b285f Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 03:25:17 +0100
+Subject: [PATCH 3/7] snp.sim: sample edges per site; repeated hits flip
+ repeatedly; no sapply shape changes
+
+* The max(n.mts) > l.edge branch reset 'snps.loci <- list()' inside the loop, so only the
+  last site survived (and all other sites ended in the redraw loop). It also collapsed repeated
+  hits on an edge with a logical matrix, so the 'repeaters' code never ran. In the redraw loop, as
+  soon as one site needed more mutations than edges ALL redrawn sites were sampled with replacement.
+  Now each site is sampled on its own, with replacement only if n.mts > number of edges, and an edge hit
+  h times flips the state h times (parity).
+* The per-edge lists of sites were built with sapply(), which simplifies to a matrix when every edge is
+  hit by the same number of sites (tiny trees, a single redrawn site): the loop then indexed the
+  flattened matrix, giving wrong sites. Explicit lists (split) are used instead.
+The random numbers are drawn in the same order as before whenever the old code was valid.
+---
+ R/snp.sim.R | 224 ++++++++++------------------------------------------
+ 1 file changed, 40 insertions(+), 184 deletions(-)
+
+diff --git a/R/snp.sim.R b/R/snp.sim.R
+index c13f43d..8240886 100755
+--- a/R/snp.sim.R
++++ b/R/snp.sim.R
+@@ -278,42 +278,12 @@ snp.sim <- function(n.snps = 10000,
+   null.vect <- rep(FALSE, l.edge)
+ 
+ 
+-  ## TO DO: Memory inefficient step... Improve if possible?
+-  ## NB: this condition should never be met within treeWAS | parsimonious homoplasy dist:
+-  if(max(n.mts) > l.edge){
+-    if(!is.null(seed)) set.seed(seed)
+-    snps.loci <- NULL
+-      for(e in 1:length(n.mts)){
+-        snps.loci <- list()
+-        repTF <- FALSE
+-        if(n.mts[e] > l.edge) repTF <- TRUE
+-        snps.loci[[e]] <- replace(null.vect, sample(c(1:l.edge),
+-                                                    n.mts[e],
+-                                                    replace=repTF,
+-                                                    prob=tree$edge.length), TRUE)
+-
+-        snps.loci <- t(do.call(rbind, snps.loci))
+-      }
+-
+-  }else{
+-    if(!is.null(seed)) set.seed(seed)
+-    snps.loci <- sapply(c(1:length(n.mts)),
+-                        function(e)
+-                          replace(null.vect,
+-                          sample(c(1:l.edge),
+-                                 n.mts[e],
+-                                 replace=FALSE,
+-                                 prob=tree$edge.length), TRUE))
+-  }
+-
+-  ## rearrange snps.loci s.t it becomes a
+-  ## list of length tree$edge.length,
+-  ## each element of which contains the
+-  ## locations of the mutations that will
+-  ## occur on that branch
+-  snps.loci <- sapply(c(1:nrow(snps.loci)),
+-                       function(e) which(snps.loci[e,] == TRUE))
+-
++  ## For each site, draw the edges on which its mutations occur (~ branch length).
++  ## A site that needs more mutations than there are edges is sampled WITH replacement
++  ## (an edge can then be hit several times; every hit flips the state), any other site without.
++  ## snps.loci[[i]] lists the sites hit on edge i (once per hit, in site order).
++  if(!is.null(seed)) set.seed(seed)
++  snps.loci <- .sim.edge.loci(.sim.draw.edges(n.mts, l.edge, tree$edge.length), l.edge)
+ 
+   ## get the node names for all individuals (terminal and internal)
+   all.inds <- sort(unique(as.vector(unlist(tree$edge))))
+@@ -322,65 +292,16 @@ snp.sim <- function(n.snps = 10000,
+   ## we start w all inds having same genotype as root:
+   snps[all.inds] <- rep(list(gen.root), length(all.inds))
+ 
+-  ## store replacement nts in list new.nts:
+-  new.nts <- list()
+-  ## distinguish btw list of loci and unique list
+-  snps.loci.ori <- snps.loci
+-  ## will need to treat repeat loci differently...
+-  snps.loci.unique <- lapply(snps.loci, unique)
+-
+-
+   #############################
+   ## For Loop to get new nts ##
+   #############################
+   for(i in x){
+-    ## for all snps other than root, we mutate the
+-    ## genome of the node preceding it, according to snps.loci.
+-    ## Draw new nts for each locus selected for mutation:
+-    if(!.is.integer0(snps.loci.unique[[i]])){
+-      new.nts[[i]] <- !snps[[tree$edge[i,1]]][snps.loci.unique[[i]]]
+-
+-
+-      ## if any loci are selected for multiple mutations
+-      ## within their given branch length:
+-      if(length(snps.loci.ori[[i]]) != length(snps.loci.unique[[i]])){
+-        ## identify which loci are repeaters
+-        repeats <- table(snps.loci.ori[[i]])[which(table(snps.loci.ori[[i]])!=1)]
+-        ## how many times they repeat
+-        n.reps <- repeats - 1
+-        ## the positions of these loci in the vector of snps loci
+-        toRepeat <- which(snps.loci.unique[[i]] %in% names(repeats))
+-        ## run chain of re-sampling to end in our new nt for repeater loci:
+-        foo <- list()
+-        for(j in 1:length(toRepeat)){
+-          foo[[j]] <- new.nts[[i]][toRepeat[j]]
+-          for(k in 1:n.reps[j]){
+-            if(k==1){
+-              foo[[j]][k] <- !foo[[j]][1]
+-
+-            }else{
+-              foo[[j]][k] <- !foo[[j]][k-1]
+-            }
+-          }
+-          ## retain only the last nt selected
+-          out <- sapply(c(1:length(foo)),
+-                        function(e) foo[[e]][length(foo[[e]])])
+-        }
+-        ## for the loci with repeated mts, replace these positions
+-        ## in new.nts with the corresponding elements of out, above.
+-        new.nts[[i]][toRepeat] <- out
+-      } # end of if statement for repeaters
+-
+-      ## update ancestral genotype with new.nts:
+-      temp <- snps[[tree$edge[i,1]]]
+-      temp[snps.loci.unique[[i]]] <- new.nts[[i]]
+-      snps[[tree$edge[i,2]]] <- temp
+-
+-    }else{
+-      ## if no mts occur on branch, set genotype of
+-      ## downstream individual to be equal to ancestor's
+-      snps[[tree$edge[i,2]]] <- snps[[tree$edge[i,1]]]
+-    }
++    ## the genotype of the downstream node is that of its ancestor with the
++    ## sites hit an odd number of times on this edge flipped:
++    flip <- .flip.sites(snps.loci[[i]])
++    temp <- snps[[tree$edge[i,1]]]
++    temp[flip] <- !temp[flip]
++    snps[[tree$edge[i,2]]] <- temp
+   } # end of for loop selecting new nts at mutator loci
+ 
+   ####################################################
+@@ -438,112 +359,28 @@ snp.sim <- function(n.snps = 10000,
+     ## you will assign the mts for this site
+     ## (~ branch length):
+ 
+-    ## Get vector of FALSEs of length tree$edge.length:
+-    null.vect <- rep(FALSE, length(tree$edge.length))
+-
+-
+-    if(max(n.mts[toRepeat]) > length(tree$edge.length)){
+-      if(!is.null(seed)){
+-        seed.i <- seed.i+1
+-        set.seed(seed.i)
+-      }
+-      snps.loci <- sapply(c(1:length(n.mts[toRepeat])),
+-                          function(e)
+-                            replace(null.vect,
+-                                    sample(c(1:length(tree$edge.length)),
+-                                           n.mts[toRepeat][e],
+-                                           replace=TRUE,
+-                                           prob=tree$edge.length), TRUE))
+-    }else{
+-      if(!is.null(seed)){
+-        seed.i <- seed.i+1
+-        set.seed(seed.i)
+-      }
+-      snps.loci <- sapply(c(1:length(n.mts[toRepeat])),
+-                          function(e)
+-                            replace(null.vect,
+-                                    sample(c(1:length(tree$edge.length)),
+-                                           n.mts[toRepeat][e],
+-                                           replace=FALSE,
+-                                           prob=tree$edge.length), TRUE))
++    ## draw the edges again (as above: per site, with replacement only if n.mts > l.edge):
++    if(!is.null(seed)){
++      seed.i <- seed.i+1
++      set.seed(seed.i)
+     }
+-
+-    ## rearrange snps.loci s.t it becomes a
+-    ## list of length tree$edge.length,
+-    ## each element of which contains the
+-    ## locations of the mutations that will
+-    ## occur on that branch
+-    snps.loci <- sapply(c(1:nrow(snps.loci)),
+-                        function(e) which(snps.loci[e,] == TRUE))
+-
++    snps.loci <- .sim.edge.loci(.sim.draw.edges(n.mts[toRepeat], l.edge, tree$edge.length), l.edge)
+ 
+     ## get the node names for all individuals (terminal and internal)
+     all.inds <- sort(unique(as.vector(unlist(tree$edge))))
+-    # we will store the output in a list called snps:
+-    # snps <- list()
+     ## we start w all inds having same genotype as root:
+-    # snps[all.inds][toRepeat] <- rep(list(gen.root[toRepeat]), length(all.inds))
+     for(i in 1:length(all.inds)){
+       snps[[all.inds[i]]][toRepeat] <- gen.root[toRepeat]
+     }
+ 
+-    ## store replacement nts in list new.nts:
+-    new.nts <- list()
+-    ## distinguish btw list of loci and unique list
+-    snps.loci.ori <- snps.loci
+-    ## will need to treat repeat loci differently...
+-    snps.loci.unique <- lapply(snps.loci, unique) # (identical to snps.loci?)
+-
+-
+     #############################
+     ## For Loop to get new nts ##
+     #############################
+     for(i in x){
+-      ## for all snps other than root, we mutate the
+-      ## genome of the node preceding it, according to snps.loci.
+-      ## Draw new nts for each locus selected for mutation:
+-      if(!.is.integer0(snps.loci.unique[[i]])){
+-        new.nts[[i]] <- !snps[[tree$edge[i,1]]][toRepeat][snps.loci.unique[[i]]]
+-
+-        ## if any loci are selected for multiple mutations
+-        ## within their given branch length:
+-        if(length(snps.loci.ori[[i]]) != length(snps.loci.unique[[i]])){
+-          ## identify which loci are repeaters
+-          repeats <- table(snps.loci.ori[[i]])[which(table(snps.loci.ori[[i]])!=1)]
+-          ## how many times they repeat
+-          n.reps <- repeats - 1
+-          ## the positions of these loci in the vector of snps loci
+-          toRep <- which(snps.loci.unique[[i]] %in% names(repeats))
+-          ## run chain of re-sampling to end in our new nt for repeater loci:
+-          foo <- list()
+-          for(j in 1:length(toRep)){
+-            foo[[j]] <- new.nts[[i]][toRep[j]]
+-            for(k in 1:n.reps[j]){
+-              if(k==1){
+-                foo[[j]][k] <- !foo[[j]][1]
+-              }else{
+-                foo[[j]][k] <- !foo[[j]][k-1]
+-              }
+-            }
+-            ## retain only the last nt selected
+-            out <- sapply(c(1:length(foo)),
+-                          function(e) foo[[e]][length(foo[[e]])])
+-          }
+-          ## for the loci with repeated mts, replace these positions
+-          ## in new.nts with the corresponding elements of out, above.
+-          new.nts[[i]][toRep] <- out
+-        } # end of if statement for repeaters
+-
+-        ## update ancestral genotype with new.nts:
+-        toto <- snps[[tree$edge[i,1]]][toRepeat]
+-        toto[snps.loci.unique[[i]]] <- new.nts[[i]]
+-        snps[[tree$edge[i,2]]][toRepeat] <- toto
+-
+-      }else{
+-        ## if no mts occur on branch, set genotype of
+-        ## downstream individual to be equal to ancestor's
+-        snps[[tree$edge[i,2]]][toRepeat] <- snps[[tree$edge[i,1]]][toRepeat]
+-      }
++      flip <- .flip.sites(snps.loci[[i]])
++      cur <- snps[[tree$edge[i,1]]][toRepeat]
++      cur[flip] <- !cur[flip]
++      snps[[tree$edge[i,2]]][toRepeat] <- cur
+     } # end of for loop selecting new nts at mutator loci
+ 
+ 
+@@ -1220,3 +1057,22 @@ snp.sim <- function(n.snps = 10000,
+   out
+ }
+ 
++## For each site, the edges (1:l.edge) on which its mutations occur: `n.mts[e]` edges drawn with
++## probability ~ edge length, with replacement only if the site needs more mutations than there are edges.
++.sim.draw.edges <- function(n.mts, l.edge, edge.length){
++  lapply(seq_along(n.mts), function(e)
++    sample(c(1:l.edge), n.mts[e], replace = (n.mts[e] > l.edge), prob = edge.length))
++}
++
++## Invert the draws: a list (one element per edge) with the sites hit on that edge, once per hit.
++## (An explicit list, never a matrix: sapply() on equally long results would simplify to a matrix.)
++.sim.edge.loci <- function(draws, l.edge){
++  split(rep(seq_along(draws), lengths(draws)), factor(unlist(draws), levels = 1:l.edge))
++}
++
++## Sites hit an odd number of times (their state flips on this edge).
++.flip.sites <- function(hits){
++  if(length(hits) == 0) return(integer(0))
++  u <- unique(hits)
++  u[tabulate(match(hits, u), nbins = length(u)) %% 2 == 1]
++}
+-- 
+2.56.1
+

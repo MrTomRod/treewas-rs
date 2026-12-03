@@ -1,0 +1,39 @@
+From 2d788ad2399daa753a6f88f9cb46c0e732ce4c0a Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 03:37:06 +0100
+Subject: [PATCH 8/8] treeWAS: do not replace numeric phenotypes by their ranks
+
+For a phenotype with more than 2 levels the driver converted a numeric phenotype with
+as.numeric(as.character(phen)) and then, because the next line was outside the else branch,
+unconditionally overwrote it with as.numeric(as.factor(phen)): the dense ranks of the distinct values.
+A continuous phenotype was therefore reconstructed and tested as ranks (ties share a rank, distances
+between values are lost). The vignette presents rank transformation as an explicit user choice
+(phen.cont.rank). The as.factor() conversion now only applies to non-numeric phenotypes.
+---
+ R/treeWAS.R | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/R/treeWAS.R b/R/treeWAS.R
+index 295be11..a5acf74 100755
+--- a/R/treeWAS.R
++++ b/R/treeWAS.R
+@@ -1223,13 +1223,15 @@ treeWAS <- function(snps,
+     ## Convert phen to numeric:
+     if(!is.numeric(phen)){
+         if(Hmisc::all.is.numeric(phen)){
++          ## numeric phen: keep the values (transforming them, e.g. by rank, is the user's choice, see the vignette)
+           phen <- as.numeric(as.character(phen))
+         }else{
+           phen.type <- "categorical"
+           warning("phen has more than 2 levels but is not numeric.
+              Setting phen.type to 'categorical'.")
++          ## non-numeric phen: the levels' numbers
++          phen <- as.numeric(as.factor(phen))
+         }
+-      phen <- as.numeric(as.factor(phen))
+     }
+ 
+     ## Set phen.rec.method: ##
+-- 
+2.56.1
+

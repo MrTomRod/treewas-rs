@@ -1,0 +1,95 @@
+From b4798cf004c92f63ca520a49f61a85cd11be2de6 Mon Sep 17 00:00:00 2001
+From: treewas-rs <noreply@example.invalid>
+Date: Thu, 3 Dec 2026 03:29:08 +0100
+Subject: [PATCH 3/4] ptree/ancestral.pars: correct ACCTRAN (and POSTORDER)
+ reconstruction for multifurcating trees
+
+ptree() runs Fitch::traverse() on the edge matrix, which treats rows (k, k+1) as the two children of
+node anc[k]. That is only right for binary trees: on a multifurcating tree some nodes are computed from
+the children of other nodes, the sets can come out empty (NaN after normalisation) and the result is
+not a most parsimonious reconstruction (tree (((a,b,c),d),e), tips 0,0,1,1,0: parent of the polytomy
+and the polytomy get state 1, 3 changes instead of 2). Non-binary trees now use an n-ary
+Fitch-Hartigan down pass and the same ACCTRAN up pass (intersect with the parent if non-empty);
+binary trees keep the bit-parallel code path.
+---
+ R/ancestral.R | 50 ++++++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 44 insertions(+), 6 deletions(-)
+
+diff --git a/R/ancestral.R b/R/ancestral.R
+index e9b0ea7..70ce742 100644
+--- a/R/ancestral.R
++++ b/R/ancestral.R
+@@ -544,11 +544,19 @@ ptree <- function(tree, data, acctran=TRUE, return = "prob", tips=FALSE, ...) {
+   m <- max(edge)
+   nNode <- Nnode(tree)
+   nTip <- Ntip(tree)
+-  f <- init_fitch(data, FALSE, FALSE, m=2L)
+-  f$traverse(edge)
+-  tmp <- reorder(tree)$edge
+-  tmp <- tmp[tmp[,2]>Ntip(tree), , drop=FALSE]
+-  if(length(tmp)>0 && acctran==TRUE)f$acctran_traverse(tmp)
++  ## The bit-parallel traversal pairs consecutive edge rows as the two children of a node, which is
++  ## wrong for multifurcating trees (nodes then get state sets computed from the children of other
++  ## nodes): use an n-ary version for them.
++  nary <- !is.binary(tree)
++  if(nary){
++    anc_sets <- .ptree_nary(tree, data, acctran)
++  } else {
++    f <- init_fitch(data, FALSE, FALSE, m=2L)
++    f$traverse(edge)
++    tmp <- reorder(tree)$edge
++    tmp <- tmp[tmp[,2]>Ntip(tree), , drop=FALSE]
++    if(length(tmp)>0 && acctran==TRUE)f$acctran_traverse(tmp)
++  }
+   res <- res_state <- vector("list", nNode)
+   res <- vector("list", m)
+   att$names <- c(tree$tip.label, tree$node.label) #makeAncNodeLabel(tree, ...)
+@@ -561,7 +569,7 @@ ptree <- function(tree, data, acctran=TRUE, return = "prob", tips=FALSE, ...) {
+     for(i in seq_len(nTip)) res[[i]] <- contrast[data[[i]], , drop=FALSE]
+ #    for(i in (nTip+1):m) res[[i]] <- f$getAnc(i)[1:nr, , drop=FALSE]
+     for(i in seq_len(nNode)) {
+-      res[[i+nTip]] <- f$getAnc(i+nTip)[seq_len(nr), , drop=FALSE]
++      res[[i+nTip]] <- if(nary) anc_sets[[i]] else f$getAnc(i+nTip)[seq_len(nr), , drop=FALSE]
+     }
+     res <- lapply(res, fun)
+     attributes(res) <- att
+@@ -593,6 +601,36 @@ ptree <- function(tree, data, acctran=TRUE, return = "prob", tips=FALSE, ...) {
+ }
+ 
+ 
++## n-ary Fitch-Hartigan state sets (down pass: the states present in the largest number of the children's
++## sets) and ACCTRAN (up pass: a node's set becomes the intersection with its parent's set if that is not
++## empty), for any tree; identical to the bit-parallel algorithm for binary trees.
++## `tree` in postorder, `data` a phyDat in the order of tree$tip.label. Returns, for each internal node
++## (in node order), the nr x nc 0/1 matrix of states.
++.ptree_nary <- function(tree, data, acctran = TRUE){
++  contrast <- attr(data, "contrast")
++  nTip <- Ntip(tree)
++  edge <- tree$edge
++  sets <- vector("list", max(edge))
++  for(i in seq_len(nTip)) sets[[i]] <- contrast[data[[i]], , drop=FALSE] > 0
++  for(u in unique(edge[,1])){
++    ch <- edge[edge[,1] == u, 2]
++    cnt <- Reduce(`+`, lapply(ch, function(k) sets[[k]] * 1L))
++    sets[[u]] <- cnt == apply(cnt, 1, max)
++  }
++  if(acctran){
++    tmp <- reorder(tree)$edge
++    for(r in seq_len(nrow(tmp))){
++      p <- tmp[r, 1]; k <- tmp[r, 2]
++      if(k <= nTip) next
++      inter <- sets[[k]] & sets[[p]]
++      ok <- rowSums(inter) > 0
++      sets[[k]][ok, ] <- inter[ok, ]
++    }
++  }
++  lapply(seq_len(Nnode(tree)), function(i) sets[[nTip + i]] * 1)
++}
++
++
+ makeAncNodeLabel <- function(tree, ...){
+   if(!is.null(tree$node.label)){
+     node_label <- tree$node.label
+-- 
+2.56.1
+

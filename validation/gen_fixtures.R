@@ -13,34 +13,25 @@
 #          crates/treewas/tests/fixtures/pipeline/_components/...                 (component fixtures)
 # Format documentation: validation/FIXTURES.md.   Everything is deterministic (fixed seeds).
 #
-# FIXED-R fixtures (patched R, see validation/patches/README.md): use the wrapper
+# REFERENCE-R fixtures: run the same script in the `treewas-reference` image (patched phangorn + treeWAS, see
+# validation/patches/README.md and validation/README.md):
 #
-#   validation/gen_fixtures_fixed.sh [dataset ...]
+#   podman run --rm -v "$PWD":/work:z -w /work treewas-reference Rscript validation/gen_fixtures.R
 #
-# which applies the patch files to a temporary COPY of ref/treeWAS on the host (the image has neither `patch` nor `git`),
-# mounts it at /patched and runs this script with TREEWAS_PATCHED_SRC=/patched TREEWAS_PATCHES=<patch file names>.  The
-# patched copy is installed with `R CMD INSTALL` into a temporary library that shadows the image's upstream treeWAS;
-# ref/ and the image stay untouched.  Outputs go to crates/treewas/tests/fixtures/pipeline_fixed/ (datasets, _components
-# and the canonical-object check are not rewritten) and every meta.json gets a `patches_applied` entry.
+# The script detects the reference image (/opt/reference-patches.txt), writes to
+# crates/treewas/tests/fixtures/pipeline_reference/ (datasets and _components are not rewritten) and records the
+# patch list with hashes as `patches_applied` in every meta.json.  The upstream fixtures (image `treewas-ref`)
+# stay in crates/treewas/tests/fixtures/pipeline/.
 
 options(warn = 1, stringsAsFactors = FALSE, digits = 15)
 pdf(NULL)   # treeWAS calls par(); avoid creating Rplots.pdf
-PATCHES <- Filter(nzchar, strsplit(Sys.getenv("TREEWAS_PATCHES", ""), ",")[[1]])
-PATCHED_SRC <- Sys.getenv("TREEWAS_PATCHED_SRC", "")
-if (length(PATCHES)) {
-  if (!nzchar(PATCHED_SRC)) stop("TREEWAS_PATCHES needs TREEWAS_PATCHED_SRC (use validation/gen_fixtures_fixed.sh)")
-  td <- tempfile("treewas-patched-"); dir.create(td)
-  lib <- file.path(td, "lib"); dir.create(lib)
-  st <- system2("R", c("CMD", "INSTALL", "--no-docs", "--no-build-vignettes", paste0("--library=", lib), shQuote(PATCHED_SRC)))
-  if (st != 0) stop("R CMD INSTALL of the patched package failed")
-  .libPaths(c(lib, .libPaths()))
-}
+REFERENCE_FILE <- "/opt/reference-patches.txt"
+PATCHES <- if (file.exists(REFERENCE_FILE)) readLines(REFERENCE_FILE) else character(0)
 suppressMessages({ library(treeWAS); library(ape); library(phangorn) })
-if (length(PATCHES)) stopifnot(startsWith(find.package("treeWAS"), td))
 for (f in c("io.R", "datasets.R", "instrument.R", "pipeline.R", "components.R")) source(file.path("validation", "R", f))
-if (length(PATCHES)) REF_R_DIR <- file.path(PATCHED_SRC, "R")   # instrumentation re-parses the PATCHED sources
+if (length(PATCHES)) REF_R_DIR <- "/opt/treeWAS-reference/R"   # the instrumentation re-parses the PATCHED sources
 
-FIX <- file.path("crates", "treewas", "tests", "fixtures", if (length(PATCHES)) "pipeline_fixed" else "pipeline")
+FIX <- file.path("crates", "treewas", "tests", "fixtures", if (length(PATCHES)) "pipeline_reference" else "pipeline")
 DS  <- file.path("validation", "datasets")
 dir.create(FIX, recursive = TRUE, showWarnings = FALSE)
 dir.create(FX_TMP, recursive = TRUE, showWarnings = FALSE)
@@ -58,21 +49,31 @@ SPEC <- list(
                    m <- as.matrix(s[, -1, drop = FALSE]); rownames(m) <- s$id
                    list(snps = m, phen = inp0$phen, tree = inp0$tree) }, args = list(), slim = TRUE))),
   small_binary = list(gen = gen_small_binary, args = list(),
-                      variants = list(list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
+                      variants = list(list(name = "nsubs_single", args = list(n.subs = 3)),
+                                      list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
                                       list(name = "snps_ml", args = list(snps.reconstruction = "ML", snps.sim.reconstruction = "ML")))),
   small_na = list(gen = gen_small_na, args = list(), variants = list()),
   unrooted_multi = list(gen = function() gen_unrooted_multi("full"), args = list(),
                         # phangorn::fitch() resolves multifurcations at random (multi2di): re-run with the n.subs actually used, passed explicitly
                         variants = list(list(name = "n_subs_user", args = function(res) list(n.subs = res$dat$n.subs)))),
   continuous = list(gen = gen_continuous, args = list(),
-                    variants = list(list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
+                    variants = list(list(name = "ranked_input", inp = function(inp0) {
+                                      p <- inp0$phen; p[] <- rank(p, ties.method = "average")   # as the vignette (phen.cont.rank)
+                                      list(snps = inp0$snps, phen = p, tree = inp0$tree) }, args = list()),
+                                    list(name = "phen_ml", args = list(phen.reconstruction = "ML")),
                                     list(name = "phen_parsimony", args = list(phen.reconstruction = "parsimony")))),
   categorical = list(gen = gen_categorical, args = list(phen.type = "categorical"),
-                     variants = list(list(name = "phen_ml", args = list(phen.type = "categorical", phen.reconstruction = "ML")),
+                     variants = list(list(name = "terminal_only", args = list(phen.type = "categorical", test = "terminal")),list(name = "phen_ml", args = list(phen.type = "categorical", phen.reconstruction = "ML")),
                                  # non-numeric locus names: pairwise step silently finds no loci (as.numeric(names) -> NA)
                                  list(name = "named_loci", args = list(phen.type = "categorical"),
                                       inp = function(inp0) { m <- inp0$snps; colnames(m) <- sprintf("L%04d", seq_len(ncol(m))); list(snps = m, phen = inp0$phen, tree = inp0$tree) }))),
   discrete_numeric = list(gen = gen_discrete_numeric, args = list(phen.type = "discrete"), variants = list()),
+  midpoint_order = list(gen = gen_midpoint_order, args = list(), variants = list()),
+  same_na = list(gen = gen_same_na, args = list(), variants = list()),
+  monomorphic_cat = list(gen = gen_monomorphic_cat, args = list(phen.type = "categorical"), variants = list()),
+  multifurcating = list(gen = gen_multifurcating, args = list(), variants = list()),
+  tiny4 = list(gen = function() gen_tiny(4), args = list(), variants = list()),
+  tiny3 = list(gen = function() gen_tiny(3), args = list(), variants = list()),
   many_subs = list(gen = gen_many_subs, args = list(),
                    variants = list(list(name = "forced_nsubs",
                                         args = list(n.subs = c(`1` = 10, `2` = 10, `3` = 8, `5` = 6, `10` = 5, `22` = 4, `23` = 3, `25` = 2))))))

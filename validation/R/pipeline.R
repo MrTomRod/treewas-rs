@@ -3,7 +3,8 @@
 
 suppressMessages({ library(treeWAS); library(ape) })
 
-TESTS <- c("terminal", "simultaneous", "subsequent")
+TESTS_ALL <- c("terminal", "simultaneous", "subsequent")
+TESTS <- TESTS_ALL
 BIG_SIM_COLS <- 20000          # above this the simulated matrices are stored compactly
 FX_TMP <- file.path("scratch", "fx_tmp")
 FX_PRE_SEED <- 2024L        # set.seed() immediately before every treeWAS() call made by the generator
@@ -170,24 +171,32 @@ dump_scores_direct <- function(res, dat, ctg) {
 }
 
 dump_sim_internals <- function(cap, big) {
-  edges_of <- function(m) { m <- as.matrix(m); lapply(seq_len(ncol(m)), function(j) arr(which(m[, j]))) }
+  # m: logical (edge x locus) matrix (upstream snp.sim) or, for the patched snp.sim, a list over the edges with the
+  # loci hit on each edge (once per hit); n_loci: number of loci of the draw
+  edges_of <- function(m, n_loci = NULL) {
+    if (is.list(m) && !is.matrix(m)) {
+      return(lapply(seq_len(n_loci), function(j) arr(unlist(lapply(seq_along(m), function(i) rep(i, sum(m[[i]] == j)))))))
+    }
+    m <- as.matrix(m); lapply(seq_len(ncol(m)), function(j) arr(which(m[, j])))
+  }
   its <- cap$iters
   iters <- lapply(seq_along(its), function(k) {
     it <- its[[k]]
     after <- if (k < length(its)) its[[k + 1]]$toRepeat else integer(0)
     list(iter = k, seed_i = it$seed_i, replace_all = it$replace, to_repeat = nm(it$toRepeat), n_mts = nm(it$n_mts),
-         edges_per_locus = edges_of(it$loci), to_repeat_after_this_iter = nm(after))
+         edges_per_locus = edges_of(it$loci, length(it$toRepeat)), to_repeat_after_this_iter = nm(after))
   })
-  init <- as.matrix(cap$loci_init)
+  init <- cap$loci_init
+  n_init <- if (is.list(init) && !is.matrix(init)) length(cap$n.mts) else ncol(as.matrix(init))
   list(n_edges = nrow(cap$edge), gen_size = cap$gen.size,
        gen_root_bits = bitstring(cap$gen.root),
        x = nm(cap$x),
        n_mts = nm(cap$n.mts),
        dist_prop = if (is.null(cap$dist.prop)) NULL else nm(cap$dist.prop),
        branch_max_n_mts_gt_l_edge = cap$branch_max_n_mts_gt_l_edge,
-       initial_draw_n_loci_in_matrix = ncol(init),
+       initial_draw_n_loci_in_matrix = n_init,
        initial_draw_note = "edges_per_locus[j] = 1-based edge rows (of the pruningwise tree in tree.json) that received a mutation for sim locus j. If branch_max_n_mts_gt_l_edge is true the R code only keeps the matrix of the LAST locus (initial_draw_n_loci_in_matrix == 1): see FIXTURES.md.",
-       initial_edges_per_locus = edges_of(init),
+       initial_edges_per_locus = edges_of(init, n_init),
        initial_to_repeat = nm(cap$toRepeat0),
        n_redraw_iterations = length(iters),
        redraw_iterations = iters)
@@ -225,6 +234,10 @@ tree_stages <- function(inp, dat) {
 }
 
 dump_pipeline <- function(outdir, ctx) {
+  # tests actually run (a terminal-only run has no reconstructions)
+  TESTS <<- if (is.null(ctx$args$test)) TESTS_ALL else ctx$args$test
+  on.exit(TESTS <<- TESTS_ALL)
+  has_rec <- any(c("simultaneous", "subsequent") %in% TESTS)
   dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
   res <- ctx$res; dat <- res$dat; cap <- ctx$cap; inp <- ctx$inp; args <- ctx$args
   ctg <- identical(args$phen.type, "categorical")
@@ -281,7 +294,7 @@ dump_pipeline <- function(outdir, ctx) {
   }
   write_json_auto(list(description = "snps_index[j] = 1-based index (into the unique-pattern columns, in first-occurrence order) of original column j of snps_clean; unique columns = columns of snps_clean at first occurrence.",
                        n_unique = ncol(uq$unique.data), snps_index = nm(snps_index)), file.path(outdir, "snps_index.json"))
-  write_json_auto(list(names = nm(names(dat$phen.reconstruction)), values = nm(dat$phen.reconstruction),
+  if (has_rec) write_json_auto(list(names = nm(names(dat$phen.reconstruction)), values = nm(dat$phen.reconstruction),
                        class = class(dat$phen.reconstruction)[1]), file.path(outdir, "phen_rec.json"))
   # ---- simulation
   sim_dir <- file.path(outdir, "sim")
@@ -293,7 +306,7 @@ dump_pipeline <- function(outdir, ctx) {
   if (!big) {
     write_tsv_matrix(raw, file.path(sim_dir, "snps_sim_raw.tsv.gz"))
     write_tsv_matrix(dat$snps.sim, file.path(sim_dir, "snps_sim.tsv.gz"))
-    write_tsv_matrix(dat$snps.sim.reconstruction, file.path(sim_dir, "snps_sim_rec.tsv.gz"))
+    if (has_rec) write_tsv_matrix(dat$snps.sim.reconstruction, file.path(sim_dir, "snps_sim_rec.tsv.gz"))
   } else {
     if (!isTRUE(ctx$slim)) write_hex_matrix(raw, file.path(sim_dir, "snps_sim_raw.hex.gz"))
     write_tsv_matrix(raw[, 1:2000, drop = FALSE], file.path(sim_dir, "snps_sim_raw_first2000.tsv.gz"))
@@ -318,7 +331,7 @@ dump_pipeline <- function(outdir, ctx) {
                  identical(as.numeric(rj[[t]]$corr_sim), as.numeric(res[[t]]$corr.sim)), logical(1))
   if (!all(rt)) warning("JSON round trip of scores NOT exact")
   json_roundtrip_exact <- all(rt)
-  if (!isTRUE(ctx$slim)) {
+  if (!isTRUE(ctx$slim) && has_rec) {
     dsc <- dump_scores_direct(res, dat, ctg)
     write_json_auto(c(list(description = "Direct calls of terminal.test / subsequent.test with correct.prop = TRUE on the same inputs (no effect when categorical=TRUE)."), dsc),
                     file.path(outdir, "scores_correct_prop.json"))
@@ -384,7 +397,7 @@ meta_json <- function(ctx, cmp, dumped) {
     asr_calls = asr_calls,
     n_tips_input = length(inp$tree$tip.label), n_tips_used = nk,
     n_loci_input = ncol(inp$snps), n_loci_used = ncol(dat$snps),
-    n_snps_sim = ncol(dat$snps.sim), n_nodes = nrow(dat$snps.reconstruction),
+    n_snps_sim = ncol(dat$snps.sim), n_nodes = if (is.null(dat$snps.reconstruction)) NULL else nrow(dat$snps.reconstruction),
     input_tree_was_rooted = is.rooted(inp$tree), input_tree_is_binary = is.binary(inp$tree),
     input_tree_n_negative_edges = sum(inp$tree$edge.length < 0), input_tree_n_zero_edges = sum(inp$tree$edge.length == 0),
     individuals_removed = lapply(seq_along(rem_ind), function(i) list(id = rem_ind[i], reason = unname(ind_reason[i]))),
@@ -434,7 +447,7 @@ run_and_dump <- function(name, variant, inp, args, outdir, verbose = TRUE, slim 
               warnings = inst$warnings, stdout = inst$stdout, slim = slim, secs_plain = plain$seconds, secs_instr = inst$seconds)
   dumped <- dump_pipeline(outdir, ctx)
   meta <- meta_json(ctx, cmp, dumped)
-  if (length(PATCHES)) meta$patches_applied <- arr(basename(PATCHES))
+  if (length(PATCHES)) meta$patches_applied <- arr(PATCHES)
   write_json(meta, file.path(outdir, "meta.json"))
   invisible(inst$res)
 }
