@@ -126,7 +126,12 @@ def tree_text(tree: Any) -> str:
     if not isinstance(tree, str):
         raise TreeWasError("tree must be a Newick string or a path")
     s = tree.strip()
-    if "(" in s or ";" in s or "\n" in s:
+    # Newick text starts with "(" (or a "[" comment); anything else is a path,
+    # so paths containing "(" or ";" (e.g. "tree (1).nwk") work.  A name that
+    # starts with "(" is still read as a file if such a file exists.
+    if s.startswith(("(", "[")) and not (len(s) < 4096 and "\n" not in s and os.path.isfile(s)):
+        return s
+    if "\n" in s:
         return s
     return _read_text(s)
 

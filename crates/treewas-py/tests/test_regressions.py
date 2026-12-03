@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 import treewas
+from treewas._inputs import tree_text
 
 TREE8 = "(((a:1,b:1):1,(c:1,d:1):1):1,((e:1,f:1):1,(g:1,h:1):1):1);"
 NAMES = list("abcdefgh")
@@ -60,3 +61,17 @@ def test_returned_trees_have_a_single_semicolon(small_binary):
     assert res.tree.endswith(";") and ";;" not in res.tree
     rec = treewas.reconstruct_snps(snps.snps[:, :2], tree, sample_names=snps.sample_names)
     assert rec.tree.endswith(";") and ";;" not in rec.tree
+
+
+def test_tree_paths_with_parentheses_and_semicolons(tmp_path, small_binary):
+    # finding 8
+    _, _, tree = small_binary
+    text = open(tree).read()
+    for name in ("tree (1).nwk", "a;b.nwk", "(odd).nwk"):
+        p = tmp_path / name
+        p.write_text(text)
+        assert tree_text(str(p)) == text
+        assert tree_text(p) == text
+    assert tree_text("((a:1,b:1):1,c:1);") == "((a:1,b:1):1,c:1);"
+    with pytest.raises(FileNotFoundError):
+        tree_text(str(tmp_path / "missing (1).nwk"))
