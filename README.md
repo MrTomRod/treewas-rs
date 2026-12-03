@@ -9,8 +9,8 @@ p-values (with Bonferroni, Benjamini–Hochberg `bh` or Benjamini–Yekutieli `b
 significant loci.
 
 * **Documentation:** <https://mrtomrod.github.io/treewas-rs/> (inputs, outputs, options, modes,
-  differences from R treeWAS, validation, benchmarks, and [version 1.0.0 / 2.0.0 plans](https://mrtomrod.github.io/treewas-rs/v1.0.0/)).
-* **Status:** functionally complete and validated against the R package; version 1.0.0, not
+  differences from R treeWAS, validation, benchmarks, and [versions and roadmap](https://mrtomrod.github.io/treewas-rs/v1.0.0/)).
+* **Status:** functionally complete and validated against the R package; version 1.1.0, not
   published to crates.io or PyPI.
 * **How it was written:** the code, tests and documentation in this repository were written largely
   by an LLM (Claude) under human direction, using the R package as an oracle. Correctness rests on

@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "treewas"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "treewas-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "treewas-py"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ndarray",
  "numpy",

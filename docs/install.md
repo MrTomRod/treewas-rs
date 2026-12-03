@@ -1,6 +1,6 @@
 # Install
 
-Version 1.0.0 is distributed from GitHub only (not published on crates.io or PyPI) and is built
+Version 1.1.0 is distributed from GitHub only (not published on crates.io or PyPI) and is built
 from source.
 
 ## Requirements
