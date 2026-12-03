@@ -421,12 +421,43 @@ pub fn ml_snps_with_ties(
 ) -> Result<(RecMatrix, Vec<bool>)> {
     let order = super::tip_row_order(tree, snps.row_names())?;
     let levels = SnpLevels::from_matrix(snps);
+    let tipdata = permute_rows(snps.as_slice(), snps.n_rows(), &order);
+    ml_tips_with_ties(&tipdata, snps.n_cols(), tree, levels, tie)
+}
+
+/// [`ml_snps`] for genotype columns that are already in tree tip id order
+/// (`tips[j * n_tips + i]`, `n_cols` columns) with the state set `levels`
+/// given explicitly instead of derived from the data.
+///
+/// This is what a streaming caller needs: R fixes the levels (and with them
+/// the number of states of the model) for a whole matrix, so reconstructing
+/// it in column chunks must not re-derive them per chunk.
+pub fn ml_tips(
+    tips: &[u8],
+    n_cols: usize,
+    tree: &Tree,
+    levels: SnpLevels,
+    tie: TieBreak<'_>,
+) -> Result<RecMatrix> {
+    ml_tips_with_ties(tips, n_cols, tree, levels, tie).map(|r| r.0)
+}
+
+fn ml_tips_with_ties(
+    tipdata: &[u8],
+    n_cols: usize,
+    tree: &Tree,
+    levels: SnpLevels,
+    tie: TieBreak<'_>,
+) -> Result<(RecMatrix, Vec<bool>)> {
     let k = levels.n_states();
     let model = MlModel::new(tree, k)?;
     let nt = model.n_tips;
     let nn = model.n_nodes;
-    let n_cols = snps.n_cols();
-    let tipdata = permute_rows(snps.as_slice(), snps.n_rows(), &order);
+    if tipdata.len() != nt * n_cols {
+        return Err(Error::InvalidArgument(
+            "tip genotype block has the wrong size".into(),
+        ));
+    }
     // unique columns in first-occurrence order
     let mut index = Vec::with_capacity(n_cols);
     let mut uniq: Vec<usize> = Vec::new();
