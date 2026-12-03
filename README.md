@@ -49,7 +49,7 @@ upstream.
 
 **Patched versions (pending upstream).** The fixes of [`validation/patches/`](validation/patches/) are also available as
 branches of the maintainer's forks, kept separate from the upstream sources listed above:
-[treeWAS `reference-fixes`](https://github.com/MrTomRod/treeWAS/tree/reference-fixes) (11 commits on upstream `f44fe94`; the current series is branch `reference-fixes-v2`) and
+[treeWAS `reference-fixes`](https://github.com/MrTomRod/treeWAS/tree/reference-fixes) (11 commits on upstream `f44fe94`) and
 [phangorn `reference-fixes`](https://github.com/MrTomRod/phangorn/tree/reference-fixes) (4 commits on upstream tag `v2.12.1`; the reference applies only 0001 and 0003).
 `validation/patches/` remains the canonical copy used to build the reference image.
 
