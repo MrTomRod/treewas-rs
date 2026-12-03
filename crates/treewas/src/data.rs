@@ -291,6 +291,20 @@ pub fn is_missing_token(t: &str) -> bool {
         || t.eq_ignore_ascii_case("nan")
 }
 
+/// Canonical text of a number (used as the level label of numeric
+/// phenotypes): shortest round-trip decimal, `-0` as `0`, R's `Inf`/`-Inf`.
+fn canonical_number(v: f64) -> String {
+    if v.is_infinite() {
+        return if v > 0.0 { "Inf" } else { "-Inf" }.to_string();
+    }
+    let v = v + 0.0; // -0.0 -> 0.0
+    if v == 0.0 || (1e-5..1e15).contains(&v.abs()) {
+        format!("{v}")
+    } else {
+        format!("{v:e}")
+    }
+}
+
 impl Phenotype {
     /// Build from names and raw textual values (`None` = missing).
     /// Textual missing tokens (see [`is_missing_token`]) are turned into
@@ -318,7 +332,18 @@ impl Phenotype {
                     .filter(|v| !v.is_nan())
             })
             .collect();
-        Ok(Phenotype { names, raw, values })
+        let mut p = Phenotype { names, raw, values };
+        // In a numeric column every spelling of a number is the same level
+        // (R reads `1`, `1.0` and `1e0` as the number 1 and `-0` as 0), so the
+        // text kept for level lookup is the canonical spelling of the value.
+        if p.is_numeric() {
+            for (r, v) in p.raw.iter_mut().zip(&p.values) {
+                if let (Some(r), Some(v)) = (r.as_mut(), v) {
+                    *r = canonical_number(*v);
+                }
+            }
+        }
+        Ok(p)
     }
 
     /// Build from numeric values (`NaN` = missing).
@@ -329,14 +354,14 @@ impl Phenotype {
                 if v.is_nan() {
                     None
                 } else {
-                    Some(format!("{v}"))
+                    Some(canonical_number(*v))
                 }
             })
             .collect();
         let mut p = Phenotype::from_strings(names, raw)?;
         p.values = values
             .iter()
-            .map(|&v| if v.is_nan() { None } else { Some(v) })
+            .map(|&v| if v.is_nan() { None } else { Some(v + 0.0) }) // -0.0 -> 0.0
             .collect();
         Ok(p)
     }

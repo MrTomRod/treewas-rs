@@ -52,3 +52,31 @@ fn to_newick_has_single_semicolon() {
     let s = newick::to_newick(&tree);
     assert!(s.ends_with(';') && !s.ends_with(";;"), "{s}");
 }
+
+/// Finding 3: numeric spellings of one number are one level.
+#[test]
+fn numeric_phenotype_spellings_are_canonical() {
+    use treewas::data::Phenotype;
+    let names: Vec<String> = (0..6).map(|i| format!("s{i}")).collect();
+    let raw = ["1", "1.0", "1e0", "0", "-0", "0.50"]
+        .iter()
+        .map(|s| Some(s.to_string()))
+        .collect();
+    let p = Phenotype::from_strings(names.clone(), raw).unwrap();
+    assert_eq!(p.levels(), vec!["0", "0.5", "1"]);
+    for i in 0..3 {
+        assert_eq!(p.raw(i), Some("1"));
+    }
+    assert_eq!(p.raw(4), Some("0"));
+    // text phenotypes keep their spelling
+    let raw = ["1", "1.0", "x", "x", "y", "y"]
+        .iter()
+        .map(|s| Some(s.to_string()))
+        .collect();
+    let p = Phenotype::from_strings(names.clone(), raw).unwrap();
+    assert_eq!(p.raw(1), Some("1.0"));
+    // -0.0 and 0.0 from numeric input are one level
+    let p = Phenotype::from_numeric(names, vec![0.0, -0.0, 1.0, 1.0, 2.0, 2.0]).unwrap();
+    assert_eq!(p.levels(), vec!["0", "1", "2"]);
+    assert_eq!(p.raw(0), p.raw(1));
+}

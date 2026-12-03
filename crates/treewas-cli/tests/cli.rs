@@ -774,3 +774,70 @@ fn loci_significant_column_follows_the_significant_set_at_ties() {
         assert_eq!(from_loci, from_summary, "{t}");
     }
 }
+
+/// Finding 3: in a numeric phenotype `1` and `1.0` (and `0` / `-0`) are the
+/// same level, as in R.
+#[test]
+fn numeric_spellings_are_one_categorical_level() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = datasets().join("categorical");
+    // numeric labels for the levels of the `categorical` dataset
+    let labels = [
+        ("alpha", "1"),
+        ("beta", "2"),
+        ("gamma", "3"),
+        ("delta", "4"),
+    ];
+    let mut phen = std::fs::read_to_string(d.join("phen.tsv")).unwrap();
+    for (from, to) in labels {
+        phen = phen.replace(from, to);
+    }
+    let canonical = tmp.path().join("phen0.tsv");
+    std::fs::write(&canonical, &phen).unwrap();
+    let respelled: String = phen
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let (id, v) = l.split_once('\t').unwrap();
+            let v = match (i % 2, v) {
+                (1, "2") => "2.0",
+                (1, "3") => "3.00",
+                (_, "1") => "1.0",
+                (_, "4") => "4e0",
+                (_, v) => v,
+            };
+            format!("{id}\t{v}\n")
+        })
+        .collect();
+    let phen_path = tmp.path().join("phen.tsv");
+    std::fs::write(&phen_path, respelled).unwrap();
+    let run = |phen: &Path, out: &Path| {
+        Command::cargo_bin("treewas")
+            .unwrap()
+            .arg("run")
+            .arg("--snps")
+            .arg(d.join("snps.tsv"))
+            .arg("--phen")
+            .arg(phen)
+            .arg("--tree")
+            .arg(d.join("tree.nwk"))
+            .arg("--out")
+            .arg(out)
+            .args(["--seed", "1", "-q", "--phen-type", "categorical"])
+            .assert()
+            .success();
+    };
+    let (a, b) = (tmp.path().join("a/"), tmp.path().join("b/"));
+    run(&canonical, &a);
+    run(&phen_path, &b);
+    let (sa, sb) = (json(&a.join("summary.json")), json(&b.join("summary.json")));
+    assert_eq!(sa["pairwise"], sb["pairwise"]);
+    assert_eq!(sa["pairwise"].as_array().unwrap().len(), 6);
+    for f in ["significant.tsv", "loci.tsv"] {
+        assert_eq!(
+            std::fs::read_to_string(a.join(f)).unwrap(),
+            std::fs::read_to_string(b.join(f)).unwrap(),
+            "{f}"
+        );
+    }
+}
