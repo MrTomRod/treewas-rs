@@ -37,7 +37,7 @@ res = treewas.treewas(snps, phen, "tree.nwk", seed=1)
 print(res.summary())
 
 res.significant()            # DataFrame: loci significant in any test
-res.to_frame()               # DataFrame: score / p-value / significant per locus and test
+res.to_frame()               # DataFrame: score / p-value (/ q-value for bh/by) / significant per locus and test
 res["terminal"].threshold    # significance threshold of the terminal test
 res["terminal"].corr_sim     # null scores (numpy array)
 res.combined                 # names of the significant loci
@@ -47,9 +47,10 @@ Options mirror the CLI and R's `treeWAS()` arguments (snake_case). Those specifi
 
 | argument | values | meaning |
 |---|---|---|
-| `mode` | `"native"` (default), `"reference-r"`, `"upstream-r"` | `native`: same method as R, Rust random generator (any non-negative integer `seed`, results independent of `threads`), Monte-Carlo p-values. `reference-r`: bit-reproducible against treeWAS + phangorn with the patches in `validation/patches` (32-bit `seed`). `upstream-r`: additionally replays the bugs of the unpatched package. See the top-level README, section "Modes". |
+| `mode` | `"native"` (default), `"reference-r"`, `"upstream-r"` | `native`: same method as R, Rust random generator (any non-negative integer `seed`, results independent of `threads`), Monte-Carlo p-values. `reference-r`: bit-reproducible against treeWAS + phangorn with the patches in `validation/patches` (32-bit `seed`). `upstream-r`: additionally replays the bugs of the unpatched package. See [Modes](https://mrtomrod.github.io/treewas-rs/modes/). |
 | `phen_transform` | `"none"` (default), `"rank"` | `"rank"` replaces a numeric phenotype by its average ranks (the vignette's `phen.cont.rank`); upstream R always used dense ranks for numeric phenotypes with more than two values, which only `mode="upstream-r"` still does. |
 | `poly_threshold` | float in `[0, 0.5)` (default `0.01`) | Minimum minor-allele frequency of simulated null loci (`max(1, n_tips * poly_threshold)` copies of each allele; `0` accepts any polymorphic locus). R's `treeWAS()` hardcodes `0.01` in `snp.sim()`. Also accepted by `simulate_snps`. |
+| `p_value_correct` | `"bonf"` (default), `"bh"` / `"fdr_bh"`, `"by"` / `"fdr_by"`, `"fdr"`, `"none"` / `False` | Extends R's `"bonf"` / `"fdr"` / `FALSE` with Benjamini–Hochberg (`"bh"`) and Benjamini–Yekutieli (`"by"`) step-up FDR control (populating `q_values` / `q_value` on results). |
 
 ```python
 res = treewas.treewas(snps, phen, "tree.nwk", seed=1, mode="reference-r", phen_transform="none")
@@ -70,6 +71,7 @@ The GIL is released during the computation; `threads=` sets the rayon thread
 count.
 
 Building blocks: `fitch_n_subs`, `reconstruct_snps`, `reconstruct_phenotype`,
-`simulate_snps` (also takes `mode=`), `terminal_score`, `simultaneous_score`, `subsequent_score`,
-`read_snps`, `read_phen`. See the docstrings (`help(treewas.treewas)`) for all
-options; they mirror R's `treeWAS()` arguments with snake_case names.
+`simulate_snps` (also takes `mode=`, `poisson_mean=`, `poly_threshold=`), `terminal_score`,
+`simultaneous_score`, `subsequent_score`, `read_snps` (TSV/CSV/Parquet, with `transpose=` and
+`id_column=`), `read_phen` (TSV/CSV/Parquet). See the docstrings (`help(treewas.treewas)`) and the
+[Python documentation](https://mrtomrod.github.io/treewas-rs/usage/python/) for all options.
