@@ -10,7 +10,7 @@ has a patch, so the default is validated against R and not only against itself.
   Only the two genuine phangorn bugs are patched (0001, 0003).  `phangorn/not-used-by-reference/` holds 0002 (`fitch`) and 0004
   (`phangorn.ties` option): improvements that treeWAS now does itself (treeWAS 0011 and 0007); kept for the phangorn branch, not applied.
 * The same fixes are published as branches of the maintainer's forks, pending upstream:
-  https://github.com/MrTomRod/treeWAS/tree/reference-fixes (11 commits on upstream `f44fe94`; branch `reference-fixes-v2` until the owner publishes it) and
+  https://github.com/MrTomRod/treeWAS/tree/reference-fixes (11 commits on upstream `f44fe94`) and
   https://github.com/MrTomRod/phangorn/tree/reference-fixes (4 commits on upstream tag `v2.12.1`, of which the reference uses 0001 and 0003).
   The patch files in this directory remain the canonical copy used to build the reference image.
 * The image `treewas-reference` (`validation/Containerfile.reference`) applies both series; `/opt/reference-patches.txt` lists
