@@ -238,7 +238,8 @@ pub struct TreeWasOptions {
     pub sum_mode: Option<SumMode>,
     /// Number of worker threads (`None` = rayon's default / global pool).
     pub threads: Option<usize>,
-    /// Further simulation options (the edge order of `UpstreamR` overrides).
+    /// Further simulation options, including [`SimOptions::poly_threshold`]
+    /// (default `0.01`; the edge order of `UpstreamR` overrides).
     pub sim: SimOptions,
 }
 
@@ -465,6 +466,38 @@ fn secs(t: Instant) -> f64 {
     t.elapsed().as_secs_f64()
 }
 
+/// Count analysed polymorphic real loci whose minor-allele count is strictly
+/// below `n_tips * poly_threshold` (`1 <= min(n0, n1) < ceil(n_min)`).
+/// Monomorphic loci (`min == 0`) are excluded because lowering `poly_threshold`
+/// never admits monomorphic null loci.  Skipped completely when `n_min <= 1.0`.
+fn count_low_maf_loci(snps: &SnpMatrix, n_tips: usize, poly_threshold: f64) -> usize {
+    use rayon::prelude::*;
+    let n_min = n_tips as f64 * poly_threshold;
+    if n_min <= 1.0 {
+        return 0;
+    }
+    let min_count = n_min.ceil() as usize;
+    (0..snps.n_cols())
+        .into_par_iter()
+        .filter(|&j| {
+            let mut c0 = 0usize;
+            let mut c1 = 0usize;
+            for &v in snps.col(j) {
+                match v {
+                    0 => c0 += 1,
+                    1 => c1 += 1,
+                    _ => continue,
+                }
+                if c0 >= min_count && c1 >= min_count {
+                    return false;
+                }
+            }
+            let mac = c0.min(c1);
+            mac > 0 && mac < min_count
+        })
+        .count()
+}
+
 /// Port of `treeWAS(snps, phen, tree, ...)` for a user-supplied tree.
 ///
 /// `snps` has the individuals as rows (names = individual ids), `phen` is
@@ -560,6 +593,7 @@ fn treewas_impl(
     if !(opts.p_value > 0.0 && opts.p_value < 1.0) {
         return Err(Error::InvalidArgument("p_value must be in (0, 1)".into()));
     }
+    crate::simulate::validate_poly_threshold(opts.sim.poly_threshold)?;
     let need_rec = tests.iter().any(|t| t.uses_reconstruction());
 
     // ---- 0) input
@@ -687,6 +721,27 @@ fn treewas_impl(
 
     // ---- 1) null simulation plan
     let t0 = Instant::now();
+    if injected.is_none() {
+        let p = opts.sim.poly_threshold;
+        if opts.mode.is_r() && p != SimOptions::default().poly_threshold {
+            notices.push(format!(
+                "Note: poly_threshold = {p} deviates from R's treeWAS(), which hardcodes \
+                 polyThres = {} in snp.sim().",
+                SimOptions::default().poly_threshold
+            ));
+        }
+        let n_low_maf = count_low_maf_loci(&prep.snps, prep.tree.n_tips, p);
+        if n_low_maf > 0 {
+            let n_min = prep.tree.n_tips as f64 * p;
+            warnings.push(format!(
+                "{n_low_maf} of {n_clean} analysed real loci have minor-allele count < {} \
+                 (n_tips * poly_threshold = {n_min:.2}), below the null simulation's polymorphism \
+                 threshold (poly_threshold = {p}); the null may not match rare variants. \
+                 Consider lowering --poly-threshold.",
+                n_min.ceil() as usize
+            ));
+        }
+    }
     log::info!("planning the simulation of {n_sim} null loci");
     let sim_opts = SimOptions {
         strict_r_edge_order: up || opts.sim.strict_r_edge_order,
