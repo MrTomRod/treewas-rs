@@ -176,9 +176,14 @@ fn rescale(row: &mut [f64]) {
     for &x in row.iter() {
         max = max.max(x);
     }
-    if max < RESCALE_BELOW && max > 0.0 {
-        for x in row.iter_mut() {
-            *x *= RESCALE_BY;
+    if max > 0.0 {
+        // loop: a row can be more than 2^100 below the threshold (branch
+        // lengths < 1e-31), one multiplication would not be enough
+        while max < RESCALE_BELOW {
+            for x in row.iter_mut() {
+                *x *= RESCALE_BY;
+            }
+            max *= RESCALE_BY;
         }
     }
 }

@@ -98,13 +98,13 @@ pub fn reconstruct_phenotype(
 }
 
 /// Largest number of states of discrete ML reconstruction.
-pub const ML_MAX_STATES: usize = 200;
+pub(crate) const ML_MAX_STATES: usize = 200;
 
 /// [`reconstruct_phenotype`] for callers that prefer a result over R's
 /// coercion when R's `> 75 % unique values → ML` switch would hit the state
 /// limit of discrete ML ([`ML_MAX_STATES`]): parsimony is kept instead.
 /// Everything else is identical to [`reconstruct_phenotype`].
-pub fn reconstruct_phenotype_keep_parsimony_if_ml_impossible(
+pub(crate) fn reconstruct_phenotype_keep_parsimony_if_ml_impossible(
     values: &[f64],
     tree: &Tree,
     ty: AsrType,

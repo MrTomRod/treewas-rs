@@ -4,27 +4,26 @@ use treewas::asr::{TieBreak, ml_snps};
 use treewas::data::SnpMatrix;
 use treewas::newick;
 
-fn balanced_newick(ids: &[String]) -> String {
+fn balanced_newick(ids: &[String], bl: &str) -> String {
     if ids.len() == 1 {
-        return format!("{}:0.2", ids[0]);
+        return format!("{}:{bl}", ids[0]);
     }
     let m = ids.len() / 2;
     format!(
-        "({},{}):0.2",
-        balanced_newick(&ids[..m]),
-        balanced_newick(&ids[m..])
+        "({},{}):{bl}",
+        balanced_newick(&ids[..m], bl),
+        balanced_newick(&ids[m..], bl)
     )
 }
 
-/// Finding 1: discrete ML reconstruction underflowed to NaN on large trees.
-#[test]
-fn ml_does_not_underflow_on_large_trees() {
-    let n = 2048usize;
+/// ML reconstruction of two pseudo-random columns on a balanced tree with
+/// every branch of length `bl`; returns the number of NaN internal nodes.
+fn ml_nan_count(n: usize, bl: &str) -> usize {
     let ids: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
     let text = format!(
         "({},{});",
-        balanced_newick(&ids[..n / 2]),
-        balanced_newick(&ids[n / 2..])
+        balanced_newick(&ids[..n / 2], bl),
+        balanced_newick(&ids[n / 2..], bl)
     );
     let tree = newick::parse(&text).unwrap();
     // two columns of pseudo-random genotypes (xorshift, no extra deps)
@@ -39,10 +38,22 @@ fn ml_does_not_underflow_on_large_trees() {
     let m = SnpMatrix::new(ids, vec!["a".into(), "b".into()], data).unwrap();
     let rec = ml_snps(&m, &tree, TieBreak::First).unwrap();
     let nn = rec.n_nodes;
-    for col in 0..2 {
-        let nan = (n..nn).filter(|&i| rec.data[col * nn + i].is_nan()).count();
-        assert_eq!(nan, 0, "column {col}: {nan} NaN internal nodes");
-    }
+    (0..2)
+        .map(|col| (n..nn).filter(|&i| rec.data[col * nn + i].is_nan()).count())
+        .sum()
+}
+
+/// Finding 1: discrete ML reconstruction underflowed to NaN on large trees.
+#[test]
+fn ml_does_not_underflow_on_large_trees() {
+    assert_eq!(ml_nan_count(2048, "0.2"), 0);
+}
+
+/// Tiny positive branch lengths (< 1e-31) need more than one 2^100 rescale
+/// step per row.
+#[test]
+fn ml_does_not_underflow_on_tiny_branch_lengths() {
+    assert_eq!(ml_nan_count(2048, "1e-60"), 0);
 }
 
 /// Finding 5: `to_newick` already ends with `;`.
@@ -108,7 +119,7 @@ fn many_state_phenotype_falls_back_to_parsimony_in_native_mode() {
     use treewas::pipeline::{Mode, PhenType, TreeWasOptions, treewas as run};
     let n = 300usize;
     let ids: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
-    let tree = newick::parse(&format!("{};", balanced_newick(&ids))).unwrap();
+    let tree = newick::parse(&format!("{};", balanced_newick(&ids, "0.2"))).unwrap();
     let mut x = 88172645463325252u64;
     let mut data = Vec::new();
     for _ in 0..n * 20 {

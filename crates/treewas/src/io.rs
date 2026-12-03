@@ -175,6 +175,7 @@ enum Key {
     Num(f64),
     /// An integer beyond `f64`'s exact range (`|v| > 2^53`), kept exactly
     /// (64-bit integer Parquet columns).
+    #[cfg(feature = "parquet")]
     Int(i128),
     Str(String),
 }
@@ -197,14 +198,43 @@ impl Key {
         use std::cmp::Ordering::*;
         match (self, other) {
             (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
+            #[cfg(feature = "parquet")]
             (Key::Int(a), Key::Int(b)) => a.cmp(b),
-            // `Int` magnitudes exceed 2^53, beyond any `Num` that matters here
-            (Key::Num(a), Key::Int(b)) => a.total_cmp(&(*b as f64)),
-            (Key::Int(a), Key::Num(b)) => (*a as f64).total_cmp(b),
-            (Key::Num(_) | Key::Int(_), Key::Str(_)) => Less,
-            (Key::Str(_), Key::Num(_) | Key::Int(_)) => Greater,
+            #[cfg(feature = "parquet")]
+            (Key::Num(a), Key::Int(b)) => cmp_f64_i128(*a, *b),
+            #[cfg(feature = "parquet")]
+            (Key::Int(a), Key::Num(b)) => cmp_f64_i128(*b, *a).reverse(),
+            #[cfg(feature = "parquet")]
+            (Key::Int(_), Key::Str(_)) => Less,
+            #[cfg(feature = "parquet")]
+            (Key::Str(_), Key::Int(_)) => Greater,
+            (Key::Num(_), Key::Str(_)) => Less,
+            (Key::Str(_), Key::Num(_)) => Greater,
             (Key::Str(a), Key::Str(b)) => a.cmp(b),
         }
+    }
+}
+
+/// Exact comparison of an `f64` with an `i128` (no rounding of the integer).
+/// Consistent with `f64::total_cmp` for non-finite values, so mixed
+/// `Num`/`Int` comparisons form a total order.
+#[cfg(feature = "parquet")]
+fn cmp_f64_i128(a: f64, b: i128) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    const TWO_127: f64 = 170141183460469231731687303715884105728.0; // 2^127
+    if !a.is_finite() {
+        return a.total_cmp(&(b as f64));
+    }
+    if a >= TWO_127 {
+        return Greater;
+    }
+    if a < -TWO_127 {
+        return Less;
+    }
+    let t = a.trunc();
+    match (t as i128).cmp(&b) {
+        Equal => a.partial_cmp(&t).unwrap_or(Equal),
+        o => o,
     }
 }
 
@@ -727,5 +757,43 @@ mod tests {
         assert!(read_tree(&tre).is_err());
         assert!(read_snp_matrix(dir.join("missing.csv"), &o).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(feature = "parquet")]
+    #[test]
+    fn key_order_is_exact_and_antisymmetric() {
+        use std::cmp::Ordering::*;
+        let p53 = 1i128 << 53;
+        let a = Key::Num(p53 as f64); // 2^53
+        let b = Key::Int(p53 + 1);
+        assert_eq!(a.cmp(&b), Less);
+        assert_eq!(b.cmp(&a), Greater);
+        assert_eq!(Key::Num(p53 as f64).cmp(&Key::Int(p53)), Equal);
+        assert_eq!(Key::Int(p53).cmp(&Key::Num(p53 as f64)), Equal);
+        // fractional part, huge and non-finite floats
+        let f = Key::Num(9007199254740992.5f64.next_up());
+        assert_eq!(f.cmp(&Key::Int(p53)), Greater);
+        assert_eq!(Key::Num(1e300).cmp(&Key::Int(i128::MAX)), Greater);
+        assert_eq!(Key::Num(-1e300).cmp(&Key::Int(i128::MIN)), Less);
+        assert_eq!(Key::Num(f64::INFINITY).cmp(&Key::Int(i128::MAX)), Greater);
+        assert_eq!(Key::Int(5).cmp(&Key::Str("x".into())), Less);
+        assert_eq!(Key::Str("x".into()).cmp(&Key::Int(5)), Greater);
+        let keys = [
+            Key::Num(-1e300),
+            Key::Int(-p53 - 1),
+            Key::Num(0.0),
+            Key::Num(p53 as f64),
+            Key::Int(p53 + 1),
+            Key::Int(p53 + 2),
+            Key::Num(1e30),
+            Key::Num(1e300),
+            Key::Str("a".into()),
+        ];
+        for (i, x) in keys.iter().enumerate() {
+            for (j, y) in keys.iter().enumerate() {
+                assert_eq!(x.cmp(y), i.cmp(&j), "{x:?} vs {y:?}");
+                assert_eq!(x.cmp(y), y.cmp(x).reverse());
+            }
+        }
     }
 }

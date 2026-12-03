@@ -357,6 +357,7 @@ pub(crate) fn random_seed() -> i32 {
 /// A fresh seed for runs that were not given one: any `u64` for
 /// [`Mode::Native`](crate::pipeline::Mode::Native), a non-negative `i32` for
 /// the R modes (`r_mode`).  Not reproducible by design; callers report it.
+#[doc(hidden)]
 pub fn draw_seed(r_mode: bool) -> u64 {
     if r_mode {
         random_seed() as u64
