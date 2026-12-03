@@ -11,6 +11,7 @@ authors.workspace = true
 [[bin]]
 name = "treewas"
 path = "src/main.rs"
+doc = false  # the binary has the same name as the library; `cargo doc` would collide
 
 [dependencies]
 treewas = { path = "../treewas" }
