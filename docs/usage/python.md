@@ -105,7 +105,7 @@ Arguments specific to this port:
 | `pairwise` | `bool` (default `True`) | Run post-hoc pairwise tests for categorical phenotypes. |
 | `keep_simulated`, `keep_reconstruction`, `keep_pairwise_null` | `bool` (default `False`) | Also retain simulated matrices, ancestral reconstructions, or pairwise null scores in the result (memory heavy). |
 | `sum_mode` | `"fast"`, `"r80"`, or `None` | Summation mode (defaults to `"fast"` in `native` mode, `"r80"` in R modes). |
-| `threads` | `int` or `None` | Rayon thread count , at least 1 (default: all cores); `0` raises `TreeWasError`. |
+| `threads` | `int` or `None` | Rayon thread count, at least 1 (default: all cores); `0` raises `TreeWasError`. |
 
 Run `help(treewas.treewas)` in Python for full docstrings.
 
