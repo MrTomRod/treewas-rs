@@ -7,9 +7,11 @@ has a patch, so the default is validated against R and not only against itself.
 * `treeWAS/` -- against the `vendor/treeWAS` submodule (upstream commit `f44fe94`); also the commits of branch `reference-fixes` in the maintainer's local clone
   (`git format-patch master..reference-fixes`).  `vendor/treeWAS` itself stays at the pinned upstream commit.
 * `phangorn/` -- against the phangorn 2.12.1 CRAN source (the `vendor/phangorn` submodule); `Containerfile.reference` applies the series to a copy of it.
+  Only the two genuine phangorn bugs are patched (0001, 0003).  `phangorn/not-used-by-reference/` holds 0002 (`fitch`) and 0004
+  (`phangorn.ties` option): improvements that treeWAS now does itself (treeWAS 0011 and 0007); kept for the phangorn branch, not applied.
 * The same fixes are published as branches of the maintainer's forks, pending upstream:
-  https://github.com/MrTomRod/treeWAS/tree/reference-fixes (10 commits on upstream `f44fe94`) and
-  https://github.com/MrTomRod/phangorn/tree/reference-fixes (4 commits on upstream tag `v2.12.1`).
+  https://github.com/MrTomRod/treeWAS/tree/reference-fixes (11 commits on upstream `f44fe94`; branch `reference-fixes-v2` until the owner publishes it) and
+  https://github.com/MrTomRod/phangorn/tree/reference-fixes (4 commits on upstream tag `v2.12.1`, of which the reference uses 0001 and 0003).
   The patch files in this directory remain the canonical copy used to build the reference image.
 * The image `treewas-reference` (`validation/Containerfile.reference`) applies both series; `/opt/reference-patches.txt` lists
   names and sha256.  Regenerate fixtures: see `validation/README.md`.
@@ -27,10 +29,11 @@ Not patched on purpose (judgement calls, identical in reference and upstream R):
 | 0004 | `treeWAS.R` | NA pattern of the simulated snps when all loci have the same number of NAs |
 | 0005 | `terminal.test.R`, `subsequent.test.R`, `get.sig.snps.R`, `utils.R` | categorical scores: constant locus scores 0; NaN null scores ignored |
 | 0006 | `treeWAS.R` | categorical phenotypes: aligned contingency tables, pairwise step by locus position, no reconstruction needed for terminal-only runs |
-| 0007 | `reconstruct.R` | deterministic tie breaking in discrete ML (uses the phangorn option of phangorn 0004) |
+| 0007 | `reconstruct.R` | deterministic tie breaking in discrete ML (own helper `.ml.hard.states`, no phangorn patch needed) |
 | 0008 | `treeWAS.R` | numeric phenotypes are not replaced by their ranks |
 | 0009 | `simultaneous.test.R`, `subsequent.test.R` | single significant locus: keep the matrix a matrix (`drop = FALSE`) |
 | 0010 | `treeWAS.R`, `reconstruct.R` | single-locus snps matrices (`drop = FALSE`) |
+| 0011 | `fitch.R` | `get.fitch.n.mts`: exact, deterministic parsimony score on multifurcating trees (`phangorn::sankoff`) |
 
 ### 0001 consistent ambiguous states (`get.ancestral.pars`)
 
@@ -101,8 +104,9 @@ nodes, counts over the pair's individuals.
 
 ### 0007 / 0008
 
-0007: `asr()` sets `options(phangorn.ties = "first")` so discrete ML hard states do not depend on the RNG state (needs phangorn
-0004).  0008: for a phenotype with more than two levels the driver converted a numeric phenotype with `as.numeric(as.character())`
+0007: `asr()` takes the discrete ML hard states from `ancestral.pml(return = "prob")` itself (`.ml.hard.states`: first maximum, with
+`max.col`'s tolerance of 1e-5 of the row maximum) instead of `return = "phyDat"`, whose `max.col` breaks ties at random and consumes
+the RNG; the hard states no longer depend on the RNG state.  0008: for a phenotype with more than two levels the driver converted a numeric phenotype with `as.numeric(as.character())`
 and then, because the next line is outside the `else`, overwrote it with `as.numeric(as.factor())` = the dense ranks of the
 distinct values: a continuous phenotype was reconstructed and tested as ranks.  The vignette presents rank transformation as a
 user choice (`phen.cont.rank`).  Impact (datasets `continuous`, `discrete_numeric`): continuous thresholds change by ~25 %
@@ -135,9 +139,9 @@ c7581d5 for another case), #102 (ACCTRAN needs binary trees).
 | # | what | upstream |
 |---|---|---|
 | 0001 | `ptree`: `drop = FALSE` | not fixed (`acctran2` already has it) |
-| 0002 | `fitch`: deterministic exact score for non-binary trees | not fixed |
+| 0002 | `fitch`: deterministic exact score for non-binary trees (**not applied**: treeWAS 0011 does it with `sankoff`) | not fixed |
 | 0003 | `ptree`: correct ACCTRAN/POSTORDER on non-binary trees | not fixed |
-| 0004 | `ancestral.pml`: optional deterministic tie breaking | not fixed (default unchanged) |
+| 0004 | `ancestral.pml`: optional deterministic tie breaking (**not applied**: treeWAS 0007 does it itself) | not fixed (default unchanged) |
 
 Reproducer `phangorn-reproducer.R` (star tree, polytomy, one internal edge, tied ML root), outputs before (upstream image) / after (reference image):
 
@@ -146,10 +150,10 @@ Run it in either image: `podman run --rm -v "$PWD":/work:z -w /work treewas-ref 
 
 | call | before | after |
 |---|---|---|
-| `fitch` on the star tree, 6 calls | `1 2 1 1 1 2` (random resolution; exact score is 2) | `2 2 2 2 2 2` |
+| `fitch` on the star tree, 6 calls | `1 2 1 1 1 2` (random resolution; exact score is 2) | unchanged (treeWAS 0011 avoids `fitch` on non-binary trees) |
 | ACCTRAN states of the polytomy's parent and the polytomy (tips 0,0,1,1,0) | 1 and 1 (3 changes) | 0 and 0 (2 changes, most parsimonious) |
 | ACCTRAN on `((a,b),c)` | `Error: Not a matrix.` | works |
-| ML root state of `((a,b),(c,d))` tips 0,0,1,1, `set.seed(1..4)` | `2 2 2 1` (depends on the seed) | with `options(phangorn.ties = "first")`: `1 1 1` (deterministic) |
+| ML root state of `((a,b),(c,d))` tips 0,0,1,1, `set.seed(1..4)` | `2 2 2 1` (depends on the seed) | unchanged (treeWAS 0007 avoids the random choice; with the not-applied phangorn 0004 and `options(phangorn.ties = "first")`: `1 1 1`) |
 
 (The last row's call: `ancestral.pml(pml(tree, data), type = "ml", return = "phyDat")`, root = first node after the tips.)
 
@@ -159,7 +163,7 @@ Run it in either image: `podman run --rm -v "$PWD":/work:z -w /work treewas-ref 
 `acctran_traverse` throws; `ancestral.pars(type = "ACCTRAN")` / `pace()` fail.  `drop = FALSE`, as `acctran2` already does.  With it
 treeWAS' MPR fallback for the phenotype becomes unreachable.
 
-### 0002 `fitch` on multifurcating trees
+### 0002 `fitch` on multifurcating trees (not applied by the reference)
 
 `fitch()` resolves non-binary trees with `multi2di(tree)` (random = TRUE): the score depends on the RNG state, and a binary
 resolution can score lower than the multifurcating tree (star tree 0,0,1,1: 2 for the tree, 1 for `((a,b),(c,d))`).  Non-binary
@@ -172,8 +176,8 @@ The bit-parallel `Fitch::traverse` treats consecutive edge rows as the two child
 computed from other nodes' children; the reproducible symptom is a non-parsimonious reconstruction.  Non-binary trees now use an n-ary Fitch-Hartigan
 down pass and the same ACCTRAN up pass; binary trees keep the fast path.  (MPR via `sankoffMPR` was not examined.)
 
-### 0004 deterministic ML ties
+### 0004 deterministic ML ties (not applied by the reference)
 
 `ancestral.pml` picks hard states with `max.col()` (random ties, consumes the RNG).  `options(phangorn.ties = "first")` switches to
 the first tied state with `max.col`'s tolerance (1e-5 of the row's largest value, compared with the running maximum); default
-unchanged, so this is an additive, upstreamable feature; treeWAS 0007 uses it.
+unchanged, so this is an additive, upstreamable feature; treeWAS 0007 no longer needs it.

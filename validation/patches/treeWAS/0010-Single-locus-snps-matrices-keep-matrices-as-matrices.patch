@@ -1,7 +1,7 @@
-From e56438589193a9e596856abf45207157a8d5d93b Mon Sep 17 00:00:00 2001
-From: treewas-rs <noreply@example.invalid>
-Date: Thu, 3 Dec 2026 04:44:38 +0100
-Subject: [PATCH 10/10] Single-locus snps matrices: keep matrices as matrices
+From f6ec9b583253a50814ed473b700f1f0c389c9730 Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 05:37:38 +0100
+Subject: [PATCH 10/11] Single-locus snps matrices: keep matrices as matrices
  (drop = FALSE)
 
 treeWAS() failed for a snps matrix with a single locus ("Unable to rearrange snps such that rownames(snps)
@@ -15,10 +15,10 @@ checked).
  2 files changed, 22 insertions(+), 22 deletions(-)
 
 diff --git a/R/reconstruct.R b/R/reconstruct.R
-index aa005ad..acb83ac 100755
+index 4cf7c99..3caa55a 100755
 --- a/R/reconstruct.R
 +++ b/R/reconstruct.R
-@@ -99,7 +99,7 @@ asr <- function(var,
+@@ -94,7 +94,7 @@ asr <- function(var,
  
      if(all(rownames(snps) %in% tree$tip.label)){
        ord <- match(tree$tip.label, rownames(snps))
@@ -27,7 +27,7 @@ index aa005ad..acb83ac 100755
      }else{
        warning("Unable to rearrange var such that rownames(var)
                 match tree$tip.label. Order may be incorrect.")
-@@ -287,7 +287,7 @@ asr <- function(var,
+@@ -282,7 +282,7 @@ asr <- function(var,
  
                ## Bind list into matrix:
                snps.rec <- do.call(rbind, rec[ord])
@@ -36,7 +36,7 @@ index aa005ad..acb83ac 100755
  
              }else{
                ## If each ind of the snps.rec list is just a vector with values in snps.levels...
-@@ -348,7 +348,7 @@ asr <- function(var,
+@@ -343,7 +343,7 @@ asr <- function(var,
          colnames(snps.rec) <- c(1:length(snps.phyDat[[1]]))
          ## get reconstruction for all pre-phyDat sites
          if(ncol(snps) != ncol(snps.rec)){
@@ -45,7 +45,7 @@ index aa005ad..acb83ac 100755
            rownames(snps.rec.complete) <- rownames(snps.rec)
            colnames(snps.rec.complete) <- 1:ncol(snps.rec.complete)
            snps.rec <- snps.rec.complete
-@@ -375,7 +375,7 @@ asr <- function(var,
+@@ -370,7 +370,7 @@ asr <- function(var,
      if(all.unique == TRUE){
        var.rec <- snps.rec
      }else{
@@ -54,7 +54,7 @@ index aa005ad..acb83ac 100755
        rownames(var.rec) <- rownames(snps.rec)
      }
      if(ncol(var.rec) == ncol(snps.ori)){
-@@ -758,7 +758,7 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
+@@ -753,7 +753,7 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
        }
  
        snps.rec <- do.call(cbind, rec[ord])
@@ -63,7 +63,7 @@ index aa005ad..acb83ac 100755
  
        ## Convert to logical only if this loses no information, i.e. only if the
        ## reconstruction is hard (0/1/NA): as.logical() would turn every fractional
-@@ -819,7 +819,7 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
+@@ -814,7 +814,7 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
      ## Handle index.phyDat! ##
      ## get reconstruction for all pre-phyDat sites
      if(ncol(snps) != ncol(snps.rec)){
@@ -72,7 +72,7 @@ index aa005ad..acb83ac 100755
        rownames(snps.rec.complete) <- rownames(snps.rec)
        colnames(snps.rec.complete) <- 1:ncol(snps.rec.complete)
        snps.rec <- snps.rec.complete
-@@ -834,7 +834,7 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
+@@ -829,7 +829,7 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
      if(all.unique == TRUE){
        snps.rec.complete <- snps.rec
      }else{

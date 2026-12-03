@@ -1,7 +1,7 @@
-From f0fe8e97e42637f35e043b446d8449becc903833 Mon Sep 17 00:00:00 2001
-From: treewas-rs <noreply@example.invalid>
-Date: Thu, 3 Dec 2026 03:24:52 +0100
-Subject: [PATCH 02/10] snp.sim: valid root-to-tips edge order
+From 60b622666819a9fbce85a84783ef03e617d4c855 Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 05:37:37 +0100
+Subject: [PATCH 02/11] snp.sim: valid root-to-tips edge order
 
 The edges were processed ordered by parent node id, which is a valid
 root-to-tips order only if every parent id is smaller than its children's.

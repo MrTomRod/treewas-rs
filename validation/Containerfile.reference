@@ -1,4 +1,4 @@
-# Reference environment: treeWAS + phangorn WITH the patches of validation/patches (the "reference R").
+# Reference environment: treeWAS (patches 0001-0011) + phangorn (patches 0001, 0003 only; the others live in not-used-by-reference/) = the "reference R".
 # The upstream (unpatched) environment stays available as image `treewas-ref` (validation/Containerfile).
 # Build from the repository root (needs the `treewas-ref` image and the submodules `vendor/treeWAS`,
 # `vendor/phangorn`; network only for `apt-get install patch`):

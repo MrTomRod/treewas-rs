@@ -1,34 +1,94 @@
-From 6e07b407a94ab5704eecf290a47cce3f6ad4baab Mon Sep 17 00:00:00 2001
-From: treewas-rs <noreply@example.invalid>
-Date: Thu, 3 Dec 2026 03:29:28 +0100
-Subject: [PATCH 07/10] asr: deterministic tie breaking in discrete ML
+From 1f37b66fc595845ace7865f65525ac55a2b6fd25 Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 10:17:25 +0100
+Subject: [PATCH 07/11] asr: deterministic tie breaking in discrete ML
  reconstruction
 
-ancestral.pml() picks the hard state with max.col(), which breaks ties at random and so consumes the
-random number stream: the reconstruction (and, for snps, the later steps if no seed is set) depended on the
-RNG state. asr() sets options(phangorn.ties = 'first') (honoured by the patched phangorn; ignored by the
-original), i.e. the first of the tied states.
+phangorn::ancestral.pml(return = "phyDat") picks the hard state with max.col(), which breaks ties at
+random and so consumes the random number stream: the reconstruction (and, for snps, the later steps if no
+seed is set) depended on the RNG state. asr() now takes the hard states from ancestral.pml(return = "prob")
+itself (.ml.hard.states): of several (almost) equally probable states the first one, with max.col's
+tolerance.
 ---
- R/reconstruct.R | 6 ++++++
- 1 file changed, 6 insertions(+)
+ R/reconstruct.R | 40 +++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 37 insertions(+), 3 deletions(-)
 
 diff --git a/R/reconstruct.R b/R/reconstruct.R
-index a4ae606..aa005ad 100755
+index a4ae606..4cf7c99 100755
 --- a/R/reconstruct.R
 +++ b/R/reconstruct.R
-@@ -62,6 +62,12 @@ asr <- function(var,
+@@ -62,6 +62,7 @@ asr <- function(var,
    edges <- tree$edge
    ord <- NULL
  
-+  ## Hard ML states: break ties between equally probable states deterministically (first state) instead
-+  ## of at random, so that the reconstruction does not depend on the state of the random number generator.
-+  ## (Used by phangorn >= the version with this option; harmless otherwise.)
-+  old.options <- options(phangorn.ties = "first")
-+  on.exit(options(old.options), add = TRUE)
 +
    ## Arg checks:
    if(length(type) > 1) type <- type[1]
    type <- tolower(type)
+@@ -259,7 +260,7 @@ asr <- function(var,
+           ## ML discrete reconstruction:
+           ## Step 2 (Binary --> get probs):
+           # rec <- rec.ml <- phangorn::ancestral.pml(fit, type = "ml", return = "prob")
+-          rec <- rec.ml <- phangorn::ancestral.pml(fit, type = "ml", return = "phyDat")
++          rec <- rec.ml <- .ml.hard.states(fit)
+ 
+           ## If NAs are present, replace column 1 0s with NA values
+           ## whenever column 3 (NA) has a 1 in it:
+@@ -307,7 +308,7 @@ asr <- function(var,
+           ## ML discrete reconstruction:
+           ## Step 2 (Non-binary --> get states):
+           # rec <- rec.ml <- phangorn::ancestral.pml(fit, type = "ml", return = "prob")
+-          rec <- rec.ml <- phangorn::ancestral.pml(fit, type = "ml", return = "phyDat")
++          rec <- rec.ml <- .ml.hard.states(fit)
+ 
+           ## Print warning notice:
+           cat("Reconstructing non-binary genetic data matrix.\n")
+@@ -522,7 +523,7 @@ asr <- function(var,
+         ord <- 1:l
+ 
+         ## Step 2 (Non-binary --> get states):
+-        rec <- rec.ml <- phangorn::ancestral.pml(fit, type = "ml", return = "phyDat")
++        rec <- rec.ml <- .ml.hard.states(fit)
+ 
+         ## Bind list & reorder elements:
+         phen.rec <- do.call(rbind, rec[ord])
+@@ -1092,3 +1093,36 @@ get.ancestral.pars <- function(var, tree, unique.cols = FALSE){
+ # out <- list("var.rec" = var.rec,
+ #             "subs.edges" = subs.edges)
+ #
++
++
++## Hard states of the discrete ML (marginal) reconstruction of a pml object, WITHOUT using the random
++## tie breaking of phangorn::ancestral.pml(return = "phyDat") (max.col(ties.method = "random")):
++## of several (almost) equally probable states the FIRST one is taken. Ties are as in max.col:
++## a state is tied with the running maximum if it is within 1e-5 * (largest |value| of the row).
++## Returns the same object as ancestral.pml(fit, type = "ml", return = "phyDat").
++.first.max <- function(m){
++  tol <- 1e-5 * apply(abs(m), 1, function(x) max(x[is.finite(x)], 0))
++  best <- m[, 1]
++  res <- rep(1L, nrow(m))
++  for(j in seq_len(ncol(m))[-1]){
++    up <- m[, j] > best + tol
++    up[is.na(up)] <- FALSE
++    best[up] <- m[up, j]
++    res[up] <- j
++  }
++  res[rowSums(is.na(m)) > 0] <- NA_integer_
++  res
++}
++
++.ml.hard.states <- function(fit){
++  prob <- phangorn::ancestral.pml(fit, type = "ml", return = "prob")
++  data <- fit$data[fit$tree$tip.label]
++  nTip <- length(data)
++  attrib <- attributes(data)
++  pos <- match(attrib$levels, attrib$allLevels)
++  nodes <- nTip + seq_len(length(prob) - nTip)
++  res <- lapply(prob[nodes], function(m) pos[.first.max(m)])
++  attrib$names <- names(prob)[nodes]
++  attributes(res) <- attrib
++  rbind(data, res)
++}
 -- 
 2.56.1
 

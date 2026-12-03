@@ -1,7 +1,7 @@
-From 2d788ad2399daa753a6f88f9cb46c0e732ce4c0a Mon Sep 17 00:00:00 2001
-From: treewas-rs <noreply@example.invalid>
-Date: Thu, 3 Dec 2026 03:37:06 +0100
-Subject: [PATCH 08/10] treeWAS: do not replace numeric phenotypes by their
+From 03d2b919ead1cc88b6c88c75837d63e3bd088a00 Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 05:37:38 +0100
+Subject: [PATCH 08/11] treeWAS: do not replace numeric phenotypes by their
  ranks
 
 For a phenotype with more than 2 levels the driver converted a numeric phenotype with

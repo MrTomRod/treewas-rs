@@ -1,12 +1,11 @@
-From fe4f419284f39f1eb5104b2235c544e37500a782 Mon Sep 17 00:00:00 2001
-From: treewas-rs <noreply@example.invalid>
-Date: Thu, 3 Dec 2026 04:41:59 +0100
-Subject: [PATCH 09/10] simultaneous.test, subsequent.test: keep the matrix a
+From 26af01550ca7497236071981a6008ab59551752b Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 05:37:38 +0100
+Subject: [PATCH 09/11] simultaneous.test, subsequent.test: keep the matrix a
  matrix for a single locus
 
 snps.rec[edges[,1], ] drops to a vector when snps.rec has a single column, and colSums() then stops with
-"'x' must be an array of at least two dimensions". This made the categorical pairwise step (patch 0006,
-which analyses only the significant loci) fail whenever exactly one locus is significant. drop = FALSE.
+"'x' must be an array of at least two dimensions". This made the categorical pairwise step (which analyses only the significant loci) fail whenever exactly one locus is significant. drop = FALSE.
 ---
  R/simultaneous.test.R | 4 ++--
  R/subsequent.test.R   | 4 ++--

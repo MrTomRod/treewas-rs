@@ -1,7 +1,7 @@
-From dead8c483d0c8d6ac2985557f5635b2efea8bde0 Mon Sep 17 00:00:00 2001
-From: treewas-rs <noreply@example.invalid>
-Date: Thu, 3 Dec 2026 03:16:31 +0100
-Subject: [PATCH 01/10] get.ancestral.pars: consistent treatment of ambiguous
+From ce9c11b6bdbc386fb7b10375c1e960301f5c536b Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 05:37:37 +0100
+Subject: [PATCH 01/11] get.ancestral.pars: consistent treatment of ambiguous
  ACCTRAN states
 
 NA is a third state in the parsimony reconstruction, and the node value

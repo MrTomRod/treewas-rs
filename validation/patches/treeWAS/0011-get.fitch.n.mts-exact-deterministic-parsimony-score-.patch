@@ -1,0 +1,34 @@
+From 9fc65fe4ab8573b9a3e25c9e05ed5965d6c6fff5 Mon Sep 17 00:00:00 2001
+From: Thomas Roder <roder.thomas@gmail.com>
+Date: Thu, 3 Dec 2026 10:17:32 +0100
+Subject: [PATCH 11/11] get.fitch.n.mts: exact, deterministic parsimony score
+ for multifurcating trees
+
+phangorn::fitch() resolves a non-binary tree with multi2di(tree), whose default is random = TRUE: the
+Fitch score, and with it the n.subs distribution used for the simulation, depended on the state of the
+random number generator, and a random binary resolution can score lower than the multifurcating tree
+(star tree with tips 0,0,1,1: 2 for the tree, 1 for ((a,b),(c,d))). Non-binary trees now use
+phangorn::sankoff() (unit costs, ambiguous tips free; polytomies handled natively), which gives the exact
+Fitch-Hartigan score per site pattern. Binary trees still use phangorn::fitch().
+---
+ R/fitch.R | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/R/fitch.R b/R/fitch.R
+index e777974..c8bcfe1 100755
+--- a/R/fitch.R
++++ b/R/fitch.R
+@@ -111,7 +111,9 @@ get.fitch.n.mts <- function(x, tree, snps=NULL){
+ 
+   ## get parsimony score for all unique patterns in x
+   ## NB: For phangorn::fitch, x data must be of class phyDat
+-  fitch.unique <- phangorn::fitch(tree, x.phyDat, site="site")
++  ## phangorn::fitch resolves a non-binary tree with a RANDOM multi2di(): use the exact (Sankoff, unit costs)
++  ## score for such trees (identical to fitch for binary trees).
++  fitch.unique <- if(all(ape::is.binary(tree))) phangorn::fitch(tree, x.phyDat, site="site") else phangorn::sankoff(tree, x.phyDat, site="site")
+   # table(fitch.unique)
+ 
+   ## get score for all original sites
+-- 
+2.56.1
+
