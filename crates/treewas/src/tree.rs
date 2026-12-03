@@ -375,6 +375,32 @@ impl Tree {
         idx
     }
 
+    /// A **valid** top-down edge order (every edge appears after the edge
+    /// leading into its parent): the fixed version of [`Tree::edges_by_parent`].
+    ///
+    /// Identical to `edges_by_parent()` whenever
+    /// [`Tree::parent_ids_precede_children`] holds (so R-compatible
+    /// simulation is unaffected for such trees); otherwise parents are
+    /// released smallest-id first once their own in-edge has been emitted.
+    pub fn edges_top_down(&self) -> Vec<u32> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let ch = self.child_edges();
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse(self.root()));
+        let mut out = Vec::with_capacity(self.edge.len());
+        while let Some(Reverse(v)) = heap.pop() {
+            for &e in &ch[v as usize] {
+                out.push(e);
+                let c = self.edge[e as usize][1];
+                if !self.is_tip(c) {
+                    heap.push(Reverse(c));
+                }
+            }
+        }
+        out
+    }
+
     /// `true` if every edge has `parent < child` (so that
     /// [`Tree::edges_by_parent`] is a valid top-down propagation order for
     /// internal nodes).
@@ -926,6 +952,27 @@ mod tests {
         // rows: 0:(6,1) 1:(6,2) 2:(7,3) 3:(7,4) 4:(5,6) 5:(5,7)
         assert_eq!(tr.edges_by_parent(), vec![4, 5, 0, 1, 2, 3]);
         assert!(tr.parent_ids_precede_children());
+    }
+
+    #[test]
+    fn top_down_order_valid_and_equal_when_possible() {
+        let mut tr = t("((a:1,b:2):3,(c:4,d:5):6);");
+        tr.reorder(Order::Pruningwise).unwrap();
+        assert_eq!(tr.edges_top_down(), tr.edges_by_parent());
+        let m = t("(a:1,b:1,((c:1,d:3):1,(e:1,f:2):1):1);")
+            .prepare_like_treewas()
+            .unwrap();
+        let order = m.edges_top_down();
+        let mut seen_child = vec![false; m.n_nodes()];
+        seen_child[m.n_tips] = true;
+        for &e in &order {
+            let [p, c] = m.edge[e as usize];
+            assert!(seen_child[p as usize], "edge emitted before its parent edge");
+            seen_child[c as usize] = true;
+        }
+        assert_eq!(order.len(), m.n_edges());
+        // the R vector x is NOT valid for this midpoint-rooted tree
+        assert!(!m.parent_ids_precede_children());
     }
 
     #[test]
