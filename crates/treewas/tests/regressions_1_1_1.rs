@@ -97,3 +97,49 @@ fn zero_threads_is_an_error() {
     };
     assert!(run(snps, phen, tree, &o).is_err());
 }
+
+/// Finding 11: a discrete phenotype with > 200 states and > 75 % unique
+/// values makes R switch parsimony to ML, which supports at most 200 states.
+/// Native mode keeps parsimony (with a notice); the R modes report a clear
+/// error.
+#[test]
+fn many_state_phenotype_falls_back_to_parsimony_in_native_mode() {
+    use treewas::data::Phenotype;
+    use treewas::pipeline::{Mode, PhenType, TreeWasOptions, treewas as run};
+    let n = 300usize;
+    let ids: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
+    let tree = newick::parse(&format!("{};", balanced_newick(&ids))).unwrap();
+    let mut x = 88172645463325252u64;
+    let mut data = Vec::new();
+    for _ in 0..n * 20 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        data.push((x >> 40) as u8 & 1);
+    }
+    let cols: Vec<String> = (0..20).map(|j| format!("L{j}")).collect();
+    let snps = SnpMatrix::new(ids.clone(), cols, data).unwrap();
+    // 270 distinct values among 300 individuals (90 %)
+    let vals: Vec<f64> = (0..n).map(|i| (i % 270) as f64).collect();
+    let phen = Phenotype::from_numeric(ids, vals).unwrap();
+    let o = TreeWasOptions {
+        mode: Mode::Native,
+        phen_type: Some(PhenType::Discrete),
+        n_snps_sim: Some(100),
+        seed: Some(1),
+        ..Default::default()
+    };
+    let r = run(snps.clone(), phen.clone(), tree.clone(), &o).unwrap();
+    assert!(
+        r.notices.iter().any(|m| m.contains("200")),
+        "{:?}",
+        r.notices
+    );
+    // R modes: a clear error rather than a silent change
+    let o = TreeWasOptions {
+        mode: Mode::ReferenceR,
+        ..o
+    };
+    let e = run(snps, phen, tree, &o).unwrap_err().to_string();
+    assert!(e.contains("200") && e.contains("continuous"), "{e}");
+}

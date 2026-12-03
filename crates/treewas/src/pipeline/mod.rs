@@ -71,8 +71,9 @@ mod prepare;
 use std::time::Instant;
 
 use crate::asr::{
-    Acctran, AsrMethod, AsrOptions, AsrType, Polytomies, PolytomyMode, RecMatrix, SnpLevels,
-    TieBreak, fitch_n_subs, n_subs_distribution, reconstruct_phenotype,
+    Acctran, AsrMethod, AsrOptions, AsrType, ML_MAX_STATES, Polytomies, PolytomyMode, RecMatrix,
+    SnpLevels, TieBreak, fitch_n_subs, n_subs_distribution, reconstruct_phenotype,
+    reconstruct_phenotype_keep_parsimony_if_ml_impossible,
 };
 use crate::data::{Phenotype, SnpMatrix};
 use crate::error::{Error, Result};
@@ -645,16 +646,43 @@ fn treewas_impl(
     // ---- phenotype reconstruction
     let t0 = Instant::now();
     let phen_rec = if need_rec {
-        let r = reconstruct_phenotype(
-            &prep.phen_num,
-            &prep.tree,
-            opts.phen_reconstruction,
-            prep.rec_method,
-            AsrOptions {
-                polytomies: mode,
-                tie: TieBreak::First,
-            },
-        )?;
+        // Native keeps parsimony where R's switch to ML is impossible (> 200 states)
+        let mode_is_native = opts.mode == Mode::Native;
+        let asr_opts = AsrOptions {
+            polytomies: mode,
+            tie: TieBreak::First,
+        };
+        let r = if mode_is_native {
+            reconstruct_phenotype_keep_parsimony_if_ml_impossible(
+                &prep.phen_num,
+                &prep.tree,
+                opts.phen_reconstruction,
+                prep.rec_method,
+                asr_opts,
+            )?
+        } else {
+            reconstruct_phenotype(
+                &prep.phen_num,
+                &prep.tree,
+                opts.phen_reconstruction,
+                prep.rec_method,
+                asr_opts,
+            )?
+        };
+        if mode_is_native
+            && opts.phen_reconstruction == AsrType::Parsimony
+            && r.used_type == AsrType::Parsimony
+            && prep.rec_method == AsrMethod::Discrete
+            && r.n_levels > ML_MAX_STATES
+            && r.n_levels as f64 / prep.phen_num.len() as f64 > 0.75
+        {
+            notices.push(format!(
+                "The phenotype has {} distinct values (> 75 % unique and more than {ML_MAX_STATES}): \
+                 R would switch to ML reconstruction, which supports at most {ML_MAX_STATES} states, \
+                 so parsimony was kept. Consider phen_type = continuous.",
+                r.n_levels
+            ));
+        }
         if r.used_type != opts.phen_reconstruction {
             notices.push(match r.used_type {
                 AsrType::Ml => "Reconstruction type changed to 'ML' for the phenotype (continuous \

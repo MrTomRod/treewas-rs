@@ -94,6 +94,34 @@ pub fn reconstruct_phenotype(
     method: AsrMethod,
     opts: AsrOptions<'_>,
 ) -> Result<PhenReconstruction> {
+    reconstruct_phenotype_impl(values, tree, ty, method, opts, false)
+}
+
+/// Largest number of states of discrete ML reconstruction.
+pub const ML_MAX_STATES: usize = 200;
+
+/// [`reconstruct_phenotype`] for callers that prefer a result over R's
+/// coercion when R's `> 75 % unique values → ML` switch would hit the state
+/// limit of discrete ML ([`ML_MAX_STATES`]): parsimony is kept instead.
+/// Everything else is identical to [`reconstruct_phenotype`].
+pub fn reconstruct_phenotype_keep_parsimony_if_ml_impossible(
+    values: &[f64],
+    tree: &Tree,
+    ty: AsrType,
+    method: AsrMethod,
+    opts: AsrOptions<'_>,
+) -> Result<PhenReconstruction> {
+    reconstruct_phenotype_impl(values, tree, ty, method, opts, true)
+}
+
+fn reconstruct_phenotype_impl(
+    values: &[f64],
+    tree: &Tree,
+    ty: AsrType,
+    method: AsrMethod,
+    opts: AsrOptions<'_>,
+    keep_parsimony: bool,
+) -> Result<PhenReconstruction> {
     if values.len() != tree.n_tips {
         return Err(Error::InvalidArgument(format!(
             "phenotype has {} values but the tree has {} tips",
@@ -119,7 +147,12 @@ pub fn reconstruct_phenotype(
         if method == AsrMethod::Continuous && used_type != AsrType::Ml {
             used_type = AsrType::Ml;
         }
-        if n_levels as f64 / values.len() as f64 > 0.75 && used_type == AsrType::Parsimony {
+        let too_many_for_ml =
+            keep_parsimony && method == AsrMethod::Discrete && n_levels > ML_MAX_STATES;
+        if n_levels as f64 / values.len() as f64 > 0.75
+            && used_type == AsrType::Parsimony
+            && !too_many_for_ml
+        {
             used_type = AsrType::Ml;
         }
     }

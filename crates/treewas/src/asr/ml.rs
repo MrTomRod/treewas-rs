@@ -212,10 +212,13 @@ impl MlModel {
                 "ML reconstruction needs at least two states".into(),
             ));
         }
-        if k > 200 {
-            return Err(Error::InvalidData(
-                "ML reconstruction supports at most 200 states".into(),
-            ));
+        if k > super::front::ML_MAX_STATES {
+            return Err(Error::InvalidData(format!(
+                "ML reconstruction supports at most {} states, but the phenotype has {k} \
+                 (a discrete phenotype with more than 75 % unique values is reconstructed \
+                 by ML, as in R); use phen_type = continuous or a rank transform instead",
+                super::front::ML_MAX_STATES
+            )));
         }
         let mut t = pruningwise_then_postorder(tree)?;
         // asr(): replace edge lengths <= 0 by 1e-10 (only if any is <= 0)
