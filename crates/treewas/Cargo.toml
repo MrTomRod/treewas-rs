@@ -10,6 +10,10 @@ authors.workspace = true
 # the golden fixtures (about 26 MB) are only in the git repository, not in the packaged crate
 exclude = ["tests/fixtures/"]
 
+[features]
+default = ["parquet"]
+parquet = ["dep:parquet", "dep:arrow-array", "dep:arrow-schema", "dep:bytes", "dep:serde_json"]
+
 [dependencies]
 thiserror.workspace = true
 rayon.workspace = true
@@ -20,6 +24,11 @@ log = "0.4"
 rand = "0.10.4"
 rand_chacha = "0.10.0"
 rand_distr = "0.6.0"
+parquet = { workspace = true, optional = true }
+arrow-array = { workspace = true, optional = true }
+arrow-schema = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true, features = ["float_roundtrip"] }

@@ -138,6 +138,51 @@ def test_readers_roundtrip():
 def test_read_missing_file():
     with pytest.raises(FileNotFoundError):
         treewas.read_snps("/nonexistent/file.tsv")
+    with pytest.raises(FileNotFoundError):
+        treewas.read_snps("/nonexistent/file.parquet")
+
+
+def test_readers_parquet(tmp_path):
+    pytest.importorskip("pyarrow")
+    d = DATASETS / "small_binary"
+    ref_snps = treewas.read_snps(d / "snps.tsv")
+    ref_phen = treewas.read_phen(d / "phen.tsv")
+
+    # Wide parquet with pandas index (index stored as a column + pandas metadata)
+    df = ref_snps.to_frame()
+    wide_pq = tmp_path / "snps_wide.parquet"
+    df.to_parquet(wide_pq)
+    got_wide = treewas.read_snps(wide_pq)
+    assert got_wide.sample_names == ref_snps.sample_names
+    assert got_wide.locus_names == ref_snps.locus_names
+    np.testing.assert_array_equal(got_wide.snps, ref_snps.snps)
+
+    # Transposed parquet (loci in rows, individuals in columns)
+    tr_pq = tmp_path / "snps_tr.pq"
+    df.T.to_parquet(tr_pq)
+    got_tr = treewas.read_snps(tr_pq, transpose=True)
+    assert got_tr.sample_names == ref_snps.sample_names
+    assert got_tr.locus_names == ref_snps.locus_names
+    np.testing.assert_array_equal(got_tr.snps, ref_snps.snps)
+
+    # Explicit id_column without pandas index
+    df_col = df.reset_index(names="isolate")
+    col_pq = tmp_path / "snps_col.parquet"
+    df_col.to_parquet(col_pq, index=False)
+    got_col = treewas.read_snps(col_pq, id_column="isolate")
+    np.testing.assert_array_equal(got_col.snps, ref_snps.snps)
+
+    # Phenotype parquet (numeric + string with missing values)
+    phen_pq = tmp_path / "phen.parquet"
+    pd.DataFrame({"phen": pd.Series(ref_phen)}).to_parquet(phen_pq)
+    assert treewas.read_phen(phen_pq) == ref_phen
+
+    na_phen = treewas.read_phen(DATASETS / "small_na" / "phen.tsv")
+    na_pq = tmp_path / "phen_na.parquet"
+    pd.DataFrame(
+        {"id": list(na_phen.keys()), "trait": list(na_phen.values()), "extra": range(len(na_phen))}
+    ).to_parquet(na_pq, index=False)
+    assert treewas.read_phen(na_pq, column="trait", id_column="id") == na_phen
 
 
 def test_reconstruct_continuous_phenotype():

@@ -14,12 +14,14 @@ name = "_treewas"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["parquet"]
+parquet = ["treewas/parquet"]
 # Enabled by maturin (see pyproject.toml). Left off for `cargo build/test/clippy
 # --workspace`, so the test binaries link against libpython normally.
 extension-module = ["pyo3/extension-module"]
 
 [dependencies]
-treewas = { path = "../treewas" }
+treewas = { path = "../treewas", default-features = false }
 pyo3 = { version = "0.30", features = ["abi3-py310"] }
 numpy = "0.30"
 ndarray = "0.17"

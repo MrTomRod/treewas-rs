@@ -90,6 +90,8 @@ cargo build --release -p treewas-cli        # binary: target/release/treewas
 cargo install --path crates/treewas-cli     # optional: installs `treewas` into ~/.cargo/bin
 ```
 
+Apache Parquet input is enabled by default via the `parquet` Cargo feature (supporting uncompressed, snappy, zstd, gzip and lz4 files); pass `--no-default-features` to build without Parquet/Arrow dependencies.
+
 The library crate is `crates/treewas` (API documentation: `cargo doc --workspace --no-deps --open`).
 
 Python bindings (Python >= 3.10, numpy; pandas optional), built with [maturin](https://www.maturin.rs) through
@@ -150,9 +152,11 @@ differ because the random numbers differ (see [Modes](#modes)).
 
 | input | format |
 |---|---|
-| `--snps` | Delimited text (`.tsv`, `.tab`, `.csv`, optionally `.gz`; delimiter from the extension, else sniffed). **Individuals in rows, loci in columns** (R's `snps` orientation); first row = locus names, first column = individual ids. `--transpose` for the opposite orientation. Values `0`/`1` (also `TRUE`/`FALSE`, `T`/`F`); missing: `NA`, `NaN`, empty, `.`, `-`, `?`. Any other pair of exactly two distinct tokens is mapped to 0/1 in sorted order; more than two tokens is an error. Locus and individual names must be unique. |
-| `--phen` | Two columns `id`, value (header optional, detected automatically); numeric or text values, missing as for genotypes. For multi-column files use `--phen-column` / `--phen-id-column` (header name or 0-based index). Two distinct values: binary; more than two numeric values: continuous (or `--phen-type discrete`/`categorical`); more than two text values: categorical. |
+| `--snps` | Delimited text (`.tsv`, `.tab`, `.csv`, optionally `.gz`; delimiter from the extension, else sniffed) or Apache Parquet (`.parquet`, `.pq`, or `PAR1` magic bytes). **Individuals in rows, loci in columns** (R's `snps` orientation); first row = locus names, first column = individual ids (`--snps-id-column` by name or 0-based index; in Parquet, a pandas index column in file metadata is used automatically). `--transpose` for the opposite orientation. Values `0`/`1` (also `TRUE`/`FALSE`, `T`/`F`); Parquet columns may be integer, boolean, float, string or dictionary-encoded. Missing: `NA`, `NaN`, empty, `.`, `-`, `?` (and Parquet nulls / `NaN`). Any other pair of exactly two distinct values is mapped to 0/1 in sorted order; more than two distinct values is an error. Locus and individual names must be unique. |
+| `--phen` | Delimited text (optionally `.gz`) or Parquet. Two columns `id`, value (header optional in text, detected automatically); numeric, boolean or text values, missing as for genotypes. For multi-column files use `--phen-column` / `--phen-id-column` (header/column name or 0-based index; in Parquet, a pandas index column is used as the id column by default). Two distinct values: binary; more than two numeric values: continuous (or `--phen-type discrete`/`categorical`); more than two text values: categorical. |
 | `--tree` | Newick file (first tree is used; branch lengths required; tip labels = individual ids; internal labels optional; polytomies allowed). An unrooted tree is midpoint-rooted; negative branch lengths are set to 0. |
+
+For very large genotype matrices, prefer Parquet over delimited text (genotypes are decoded in parallel directly into the column-major `u8` buffer) with `uint8` or `bool` columns and zstd/snappy compression. When the number of loci greatly exceeds the number of individuals, storing the **smaller dimension in columns** (loci in rows, individuals in columns, read with `--transpose`) reduces Parquet schema metadata, file size, read time and peak memory compared to a wide file with hundreds of thousands of columns.
 
 Individuals are matched by id, so row order and tip order may differ. Individuals with a missing phenotype or with a
 missing genotype at every locus are dropped (with a note in `summary.json`); loci that are missing everywhere, or (default)

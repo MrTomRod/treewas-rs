@@ -1,15 +1,20 @@
 //! Readers for SNP matrices, phenotypes and trees.
 //!
 //! Delimited parsing uses the [`csv`] crate; `.gz` inputs are decompressed
-//! with [`flate2`].  The cell/token conventions (value mapping, missing
-//! tokens) are treeWAS-specific and therefore implemented here.
+//! with [`flate2`].  When the `parquet` feature is enabled (the default),
+//! Apache Parquet files (`.parquet`, `.pq`, or files with `PAR1` magic bytes)
+//! are also supported for SNP matrices and phenotypes.  The cell/token
+//! conventions (value mapping, missing tokens) are treeWAS-specific and
+//! therefore implemented here.
 //!
 //! # SNP matrix files
 //!
 //! Layout: first row = locus names, first column = individual names
 //! (rows are individuals, as in the R `snps` argument); the top-left cell is
 //! ignored.  A header with one cell fewer than the data rows (as written by
-//! R's `write.csv(row.names = TRUE)` variants) is accepted too.  Set
+//! R's `write.csv(row.names = TRUE)` variants) is accepted too.  For Parquet
+//! files, a pandas index column recorded in file metadata is used as the id
+//! column by default when [`SnpReadOptions::id_column`] is `None`.  Set
 //! [`SnpReadOptions::transpose`] for files with loci in rows.
 //!
 //! Cell values: `0`/`1`, `TRUE`/`FALSE` (any case), `T`/`F` (always boolean, so a nucleotide `T` allele
@@ -21,7 +26,10 @@
 //! (`1` == `1.0`) and sort before text tokens.  A file containing only the
 //! value `1` keeps it as `1` (R's factor trick would yield 0).
 
-use std::io::Read;
+#[cfg(feature = "parquet")]
+mod parquet;
+
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::data::{NA, Phenotype, SnpMatrix, is_missing_token};
@@ -36,6 +44,10 @@ pub struct SnpReadOptions {
     pub delimiter: Option<u8>,
     /// The file has loci in rows and individuals in columns.
     pub transpose: bool,
+    /// Column holding the row ids (individuals, or loci with `transpose`),
+    /// by header/column name or 0-based index.  `None` = pandas index column
+    /// (for Parquet files with pandas metadata), otherwise the first column.
+    pub id_column: Option<ColumnSelector>,
 }
 
 /// Options for [`read_phenotype`] / [`parse_phenotype`].
@@ -59,6 +71,37 @@ pub enum ColumnSelector {
     Name(String),
     /// 0-based position.
     Index(usize),
+}
+
+/// Detect Parquet files by extension (`.parquet`, `.pq`) or by checking for
+/// the `PAR1` header and footer magic bytes.
+fn is_parquet_file(path: &Path) -> Result<bool> {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("parquet") || e.eq_ignore_ascii_case("pq"))
+    {
+        return Ok(true);
+    }
+    let mut f = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
+    let mut head = [0u8; 4];
+    match f.read(&mut head) {
+        Ok(4) if &head == b"PAR1" => {}
+        Ok(_) => return Ok(false),
+        Err(e) => return Err(Error::io(path, e)),
+    }
+    // Check footer magic too so a CSV/TSV starting with "PAR1" is not misdetected.
+    let len = match f.metadata() {
+        Ok(m) => m.len(),
+        Err(_) => return Ok(false),
+    };
+    if len < 12 || f.seek(SeekFrom::End(-4)).is_err() {
+        return Ok(false);
+    }
+    let mut tail = [0u8; 4];
+    match f.read_exact(&mut tail) {
+        Ok(()) => Ok(&tail == b"PAR1"),
+        Err(_) => Ok(false),
+    }
 }
 
 fn read_all(path: &Path) -> Result<String> {
@@ -267,11 +310,38 @@ pub fn parse_snp_matrix(
     let mut row_names: Vec<String> = Vec::new();
     let mut codes: Vec<u8> = Vec::new();
     let mut width = 0usize;
+    let mut id_col = 0usize;
     let mut ln = 1usize;
     while next(&mut rec)? {
         ln += 1;
         if row_names.is_empty() {
             width = rec.len();
+            if let Some(sel) = &opts.id_column {
+                id_col = match sel {
+                    ColumnSelector::Index(i) => {
+                        if *i < width {
+                            *i
+                        } else {
+                            return Err(Error::InvalidData(format!(
+                                "column index {i} out of range"
+                            )));
+                        }
+                    }
+                    ColumnSelector::Name(n) => {
+                        if header.len() != width {
+                            return Err(Error::InvalidData(format!(
+                                "header has {} fields but the first data row has {}",
+                                header.len(),
+                                width
+                            )));
+                        }
+                        header
+                            .iter()
+                            .position(|c| c == n)
+                            .ok_or_else(|| Error::InvalidData(format!("column '{n}' not found")))?
+                    }
+                };
+            }
             codes.reserve(text.len() / 2 / width.max(1) * width.saturating_sub(1));
         } else if rec.len() != width {
             return Err(Error::InvalidData(format!(
@@ -281,8 +351,11 @@ pub fn parse_snp_matrix(
                 width
             )));
         }
-        row_names.push(utf8(&rec[0])?);
-        for tok in rec.iter().skip(1) {
+        row_names.push(utf8(&rec[id_col])?);
+        for (col_idx, tok) in rec.iter().enumerate() {
+            if col_idx == id_col {
+                continue;
+            }
             let tok = std::str::from_utf8(tok)
                 .map_err(|_| Error::InvalidData("SNP file is not valid UTF-8".into()))?;
             codes.push(coder.code(tok)?);
@@ -293,10 +366,14 @@ pub fn parse_snp_matrix(
             "SNP file has a header but no rows".into(),
         ));
     }
-    // header names: drop the corner cell unless the header lacks it
+    // header names: drop the id column (or keep all when the header lacks the corner cell)
     let head_names: Vec<String> = if header.len() == width {
-        header[1..].to_vec()
-    } else if header.len() + 1 == width {
+        header
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, name)| (i != id_col).then_some(name))
+            .collect()
+    } else if header.len() + 1 == width && id_col == 0 {
         header
     } else {
         return Err(Error::InvalidData(format!(
@@ -324,9 +401,19 @@ pub fn parse_snp_matrix(
     }
 }
 
-/// Read a SNP matrix file (`.gz` supported); see the [module docs](self).
+/// Read a SNP matrix file (delimited text, optionally `.gz`, or Parquet); see
+/// the [module docs](self).
 pub fn read_snp_matrix(path: impl AsRef<Path>, opts: &SnpReadOptions) -> Result<SnpMatrix> {
     let path = path.as_ref();
+    if is_parquet_file(path)? {
+        #[cfg(feature = "parquet")]
+        return parquet::read_snp_matrix(path, opts);
+        #[cfg(not(feature = "parquet"))]
+        return Err(Error::InvalidData(
+            "Parquet input requires the `parquet` cargo feature (rebuild with `--features parquet`)"
+                .into(),
+        ));
+    }
     let text = read_all(path)?;
     parse_snp_matrix(&text, opts, delimiter_from_extension(path))
 }
@@ -450,9 +537,19 @@ fn detect_phenotype_header(recs: &[Vec<String>]) -> bool {
             .any(|r| r.get(1).is_some_and(|c| c.parse::<f64>().is_ok()))
 }
 
-/// Read a phenotype file (`.gz` supported); see [`parse_phenotype`].
+/// Read a phenotype file (delimited text, optionally `.gz`, or Parquet); see
+/// [`parse_phenotype`].
 pub fn read_phenotype(path: impl AsRef<Path>, opts: &PhenotypeReadOptions) -> Result<Phenotype> {
     let path = path.as_ref();
+    if is_parquet_file(path)? {
+        #[cfg(feature = "parquet")]
+        return parquet::read_phenotype(path, opts);
+        #[cfg(not(feature = "parquet"))]
+        return Err(Error::InvalidData(
+            "Parquet input requires the `parquet` cargo feature (rebuild with `--features parquet`)"
+                .into(),
+        ));
+    }
     let text = read_all(path)?;
     parse_phenotype(&text, opts, delimiter_from_extension(path))
 }
