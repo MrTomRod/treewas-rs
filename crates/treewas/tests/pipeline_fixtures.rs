@@ -20,7 +20,9 @@ use treewas::significance::SigExtra;
 use treewas::simulate::NSubs;
 
 fn dataset_dir(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../validation/datasets").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../validation/datasets")
+        .join(name)
 }
 
 /// What is expected of a case.
@@ -42,22 +44,86 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
-    Case { fixture: "small_binary", dataset: "small_binary", parity: Parity::Exact },
-    Case { fixture: "small_binary/variants/phen_ml", dataset: "small_binary", parity: Parity::Exact },
-    Case { fixture: "small_binary/variants/snps_ml", dataset: "small_binary", parity: Parity::Exact },
-    Case { fixture: "small_na", dataset: "small_na", parity: Parity::Exact },
-    Case { fixture: "unrooted_multi", dataset: "unrooted_multi", parity: Parity::StrictOnly },
-    Case { fixture: "unrooted_multi/variants/n_subs_user", dataset: "unrooted_multi", parity: Parity::StrictOnly },
-    Case { fixture: "continuous", dataset: "continuous", parity: Parity::Exact },
-    Case { fixture: "continuous/variants/phen_ml", dataset: "continuous", parity: Parity::Exact },
-    Case { fixture: "continuous/variants/phen_parsimony", dataset: "continuous", parity: Parity::Exact },
-    Case { fixture: "categorical", dataset: "categorical", parity: Parity::StrictOnly },
-    Case { fixture: "categorical/variants/phen_ml", dataset: "categorical", parity: Parity::StrictOnly },
-    Case { fixture: "categorical/variants/named_loci", dataset: "categorical", parity: Parity::StrictOnly },
-    Case { fixture: "discrete_numeric", dataset: "discrete_numeric", parity: Parity::Exact },
-    Case { fixture: "many_subs", dataset: "many_subs", parity: Parity::Exact },
-    Case { fixture: "many_subs/variants/forced_nsubs", dataset: "many_subs", parity: Parity::Partial },
-    Case { fixture: "example", dataset: "example", parity: Parity::Exact },
+    Case {
+        fixture: "small_binary",
+        dataset: "small_binary",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "small_binary/variants/phen_ml",
+        dataset: "small_binary",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "small_binary/variants/snps_ml",
+        dataset: "small_binary",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "small_na",
+        dataset: "small_na",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "unrooted_multi",
+        dataset: "unrooted_multi",
+        parity: Parity::StrictOnly,
+    },
+    Case {
+        fixture: "unrooted_multi/variants/n_subs_user",
+        dataset: "unrooted_multi",
+        parity: Parity::StrictOnly,
+    },
+    Case {
+        fixture: "continuous",
+        dataset: "continuous",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "continuous/variants/phen_ml",
+        dataset: "continuous",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "continuous/variants/phen_parsimony",
+        dataset: "continuous",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "categorical",
+        dataset: "categorical",
+        parity: Parity::StrictOnly,
+    },
+    Case {
+        fixture: "categorical/variants/phen_ml",
+        dataset: "categorical",
+        parity: Parity::StrictOnly,
+    },
+    Case {
+        fixture: "categorical/variants/named_loci",
+        dataset: "categorical",
+        parity: Parity::StrictOnly,
+    },
+    Case {
+        fixture: "discrete_numeric",
+        dataset: "discrete_numeric",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "many_subs",
+        dataset: "many_subs",
+        parity: Parity::Exact,
+    },
+    Case {
+        fixture: "many_subs/variants/forced_nsubs",
+        dataset: "many_subs",
+        parity: Parity::Partial,
+    },
+    Case {
+        fixture: "example",
+        dataset: "example",
+        parity: Parity::Exact,
+    },
 ];
 
 struct Loaded {
@@ -123,7 +189,12 @@ fn load(case: &Case, strict: bool) -> Loaded {
     }
     // R's default n.snps.sim is 10 x the input number of loci
     opts.n_snps_sim = Some(snps.n_cols() * 10);
-    Loaded { snps, phen, tree, opts }
+    Loaded {
+        snps,
+        phen,
+        tree,
+        opts,
+    }
 }
 
 #[derive(Default)]
@@ -156,7 +227,11 @@ impl Report {
             }
         }
         if n > 0 {
-            self.add(format!("{what}: {n}/{} differ, worst rel {worst:e}, first {:?}", got.len(), first));
+            self.add(format!(
+                "{what}: {n}/{} differ, worst rel {worst:e}, first {:?}",
+                got.len(),
+                first
+            ));
         }
     }
     fn eq<T: PartialEq + std::fmt::Debug>(&mut self, what: &str, got: T, want: T) {
@@ -166,11 +241,7 @@ impl Report {
     }
 }
 
-fn nums_nan(v: &Value) -> Vec<f64> {
-    nums(v)
-}
-
-fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Report) {
+fn compare(case: &Case, res: &TreeWasResult, rep: &mut Report) {
     let fx = fixtures_root().join(case.fixture);
     let meta = read_json(&fx, "meta.json").unwrap();
     let partial = case.parity == Parity::Partial;
@@ -181,7 +252,11 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
         .iter()
         .map(|v| v["id"].as_str().unwrap().to_string())
         .collect();
-    let mut got_ind: Vec<String> = res.removed_individuals.iter().map(|r| r.id.clone()).collect();
+    let mut got_ind: Vec<String> = res
+        .removed_individuals
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
     let mut want_ind_s = want_ind.clone();
     got_ind.sort();
     want_ind_s.sort();
@@ -204,11 +279,23 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
         .map(|r| (r.id.clone(), r.n_na, r.reason.clone()))
         .collect();
     rep.eq("removed loci", got_loci, want_loci);
-    rep.eq("n_snps_sim", res.n_snps_sim, meta["n_snps_sim"].as_u64().unwrap() as usize);
+    rep.eq(
+        "n_snps_sim",
+        res.n_snps_sim,
+        meta["n_snps_sim"].as_u64().unwrap() as usize,
+    );
     // ---- cleaned data
     let want = read_tsv_matrix(&fx.join("snps_clean.tsv.gz")).unwrap();
-    rep.eq("snps rows", res.snps.row_names().to_vec(), want.row_names().to_vec());
-    rep.eq("snps cols", res.snps.col_names().to_vec(), want.col_names().to_vec());
+    rep.eq(
+        "snps rows",
+        res.snps.row_names().to_vec(),
+        want.row_names().to_vec(),
+    );
+    rep.eq(
+        "snps cols",
+        res.snps.col_names().to_vec(),
+        want.col_names().to_vec(),
+    );
     if res.snps.as_slice() != want.as_slice() {
         rep.add("snps_clean values differ".into());
     }
@@ -224,19 +311,40 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
         })
         .collect();
     rep.eq("tree edge", res.tree.edge.clone(), edge);
-    rep.vec("tree edge_length", &res.tree.edge_length, &nums(&tj["edge_length"]), 1e-15);
-    rep.eq("tip_label", res.tree.tip_label.clone(), strs(&tj["tip_label"]));
-    rep.eq("node_label", res.tree.node_label.clone().unwrap_or_default(), strs(&tj["node_label"]));
+    rep.vec(
+        "tree edge_length",
+        &res.tree.edge_length,
+        &nums(&tj["edge_length"]),
+        1e-15,
+    );
+    rep.eq(
+        "tip_label",
+        res.tree.tip_label.clone(),
+        strs(&tj["tip_label"]),
+    );
+    rep.eq(
+        "node_label",
+        res.tree.node_label.clone().unwrap_or_default(),
+        strs(&tj["node_label"]),
+    );
     // ---- n.subs
     let ns = read_json(&fx, "n_subs.json").unwrap();
     if let Some(f) = &res.fitch_counts {
-        let want: Vec<u32> = usizes(&ns["fitch_per_locus"]).into_iter().map(|v| v as u32).collect();
+        let want: Vec<u32> = usizes(&ns["fitch_per_locus"])
+            .into_iter()
+            .map(|v| v as u32)
+            .collect();
         if !ns["fitch_uses_random_multi2di"].as_bool().unwrap_or(false) {
             rep.eq("fitch counts", f.clone(), want);
         }
     }
     if let NSubs::Distribution { counts, .. } = &res.n_subs {
-        rep.vec("n_subs", counts, &nums(&ns["n_subs_passed_to_snp_sim"]), 0.0);
+        rep.vec(
+            "n_subs",
+            counts,
+            &nums(&ns["n_subs_passed_to_snp_sim"]),
+            0.0,
+        );
     }
     // ---- phenotype
     let pc = read_json(&fx, "phen_clean.json").unwrap();
@@ -251,25 +359,68 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
     let sig = read_json(&fx, "sig.json").unwrap();
     for t in &res.tests {
         let n = t.test.name();
-        rep.vec(&format!("{n} corr_dat"), &t.corr_dat, &nums(&sc[n]["corr_dat"]), 1e-12);
+        rep.vec(
+            &format!("{n} corr_dat"),
+            &t.corr_dat,
+            &nums(&sc[n]["corr_dat"]),
+            1e-12,
+        );
         if !partial {
-            rep.vec(&format!("{n} corr_sim"), &t.corr_sim, &nums(&sc[n]["corr_sim"]), 1e-12);
-            rep.vec(&format!("{n} threshold"), &[t.threshold], &[num(&sig[n]["sig_thresh"])], 1e-12);
-            rep.vec(&format!("{n} p_vals"), &t.p_vals, &nums(&sig[n]["p_vals"]), 1e-9);
-            rep.vec(&format!("{n} min_p"), &[t.min_p], &[num(&sig[n]["min_p_value"])], 1e-15);
+            rep.vec(
+                &format!("{n} corr_sim"),
+                &t.corr_sim,
+                &nums(&sc[n]["corr_sim"]),
+                1e-12,
+            );
+            rep.vec(
+                &format!("{n} threshold"),
+                &[t.threshold],
+                &[num(&sig[n]["sig_thresh"])],
+                1e-12,
+            );
+            rep.vec(
+                &format!("{n} p_vals"),
+                &t.p_vals,
+                &nums(&sig[n]["p_vals"]),
+                1e-9,
+            );
+            rep.vec(
+                &format!("{n} min_p"),
+                &[t.min_p],
+                &[num(&sig[n]["min_p_value"])],
+                1e-15,
+            );
             // table
             let ss = &sig[n]["sig_snps"];
             match (&t.sig, ss.get("table")) {
                 (None, None) => {}
                 (Some(tab), Some(rows)) => {
                     let rows = rows.as_array().unwrap();
-                    rep.eq(&format!("{n} sig names"), tab.names.clone(), strs(&ss["names"]));
+                    rep.eq(
+                        &format!("{n} sig names"),
+                        tab.names.clone(),
+                        strs(&ss["names"]),
+                    );
                     rep.eq(&format!("{n} sig count"), tab.locus.len(), rows.len());
                     if tab.locus.len() == rows.len() {
                         for (k, r) in rows.iter().enumerate() {
-                            rep.eq(&format!("{n} locus {k}"), tab.locus[k], r["SNP.locus"].as_u64().unwrap() as usize);
-                            rep.vec(&format!("{n} p.value {k}"), &[tab.p_value[k]], &[num(&r["p.value"])], 1e-9);
-                            rep.vec(&format!("{n} score {k}"), &[tab.score[k]], &[num(&r["score"])], 1e-12);
+                            rep.eq(
+                                &format!("{n} locus {k}"),
+                                tab.locus[k],
+                                r["SNP.locus"].as_u64().unwrap() as usize,
+                            );
+                            rep.vec(
+                                &format!("{n} p.value {k}"),
+                                &[tab.p_value[k]],
+                                &[num(&r["p.value"])],
+                                1e-9,
+                            );
+                            rep.vec(
+                                &format!("{n} score {k}"),
+                                &[tab.score[k]],
+                                &[num(&r["score"])],
+                                1e-12,
+                            );
                             match &tab.extra {
                                 SigExtra::Binary(c) => {
                                     let w = [
@@ -280,14 +431,23 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
                                     ];
                                     rep.eq(
                                         &format!("{n} counts {k}"),
-                                        [c[k].g1p1 as u64, c[k].g0p0 as u64, c[k].g1p0 as u64, c[k].g0p1 as u64],
+                                        [
+                                            c[k].g1p1 as u64,
+                                            c[k].g0p0 as u64,
+                                            c[k].g1p0 as u64,
+                                            c[k].g0p1 as u64,
+                                        ],
                                         w,
                                     );
                                 }
                                 SigExtra::Categorical(c) => {
                                     for (ci, col) in c.columns.iter().enumerate() {
                                         if let Some(v) = r.get(col).and_then(|v| v.as_u64()) {
-                                            rep.eq(&format!("{n} {col} {k}"), c.rows[k][ci] as u64, v);
+                                            rep.eq(
+                                                &format!("{n} {col} {k}"),
+                                                c.rows[k][ci] as u64,
+                                                v,
+                                            );
                                         } else {
                                             rep.add(format!("{n}: fixture lacks column {col}"));
                                         }
@@ -298,7 +458,11 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
                         }
                     }
                 }
-                (a, b) => rep.add(format!("{n} sig table presence: got {} want {}", a.is_some(), b.is_some())),
+                (a, b) => rep.add(format!(
+                    "{n} sig table presence: got {} want {}",
+                    a.is_some(),
+                    b.is_some()
+                )),
             }
         }
     }
@@ -320,15 +484,27 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
             let got_pairs: Vec<String> = got.pairs.iter().map(|p| p.name.clone()).collect();
             rep.eq("pair names", got_pairs, want_pairs);
             for p in &got.pairs {
-                let Some(wt) = pw["tests"].get(&p.name) else { continue };
+                let Some(wt) = pw["tests"].get(&p.name) else {
+                    continue;
+                };
                 for t in &p.tests {
                     let w = &wt[t.test.name()];
                     let n = format!("pair {} {}", p.name, t.test.name());
-                    rep.vec(&format!("{n} corr_dat"), &t.corr_dat, &nums(&w["corr_dat"]), 1e-12);
+                    rep.vec(
+                        &format!("{n} corr_dat"),
+                        &t.corr_dat,
+                        &nums(&w["corr_dat"]),
+                        1e-12,
+                    );
                     if let Some(cs) = &t.corr_sim {
                         rep.vec(&format!("{n} corr_sim"), cs, &nums(&w["corr_sim"]), 1e-12);
                     }
-                    rep.vec(&format!("{n} thresh"), &[t.threshold], &[num(&w["sig_thresh"])], 1e-12);
+                    rep.vec(
+                        &format!("{n} thresh"),
+                        &[t.threshold],
+                        &[num(&w["sig_thresh"])],
+                        1e-12,
+                    );
                     rep.vec(&format!("{n} p_vals"), &t.p_vals, &nums(&w["p_vals"]), 1e-9);
                 }
                 let comb = &pw["combined"][&p.name];
@@ -336,8 +512,16 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
                 rep.eq(&format!("pair {} nrows", p.name), p.loci.len(), rows.len());
                 if p.loci.len() == rows.len() {
                     for (k, r) in rows.iter().enumerate() {
-                        rep.eq(&format!("pair {} locus {k}", p.name), p.loci[k], r["SNP.locus"].as_u64().unwrap() as usize);
-                        rep.eq(&format!("pair {} pw.sig {k}", p.name), p.pw_sig[k] as u64, r["pw.sig"].as_u64().unwrap());
+                        rep.eq(
+                            &format!("pair {} locus {k}", p.name),
+                            p.loci[k],
+                            r["SNP.locus"].as_u64().unwrap() as usize,
+                        );
+                        rep.eq(
+                            &format!("pair {} pw.sig {k}", p.name),
+                            p.pw_sig[k] as u64,
+                            r["pw.sig"].as_u64().unwrap(),
+                        );
                         for (ci, col) in p.counts.columns.iter().enumerate() {
                             rep.eq(
                                 &format!("pair {} {col} {k}", p.name),
@@ -352,14 +536,14 @@ fn compare(case: &Case, res: &TreeWasResult, opts: &TreeWasOptions, rep: &mut Re
             rep.add("pairwise: fixture has results, we have none".into());
         }
     }
-    let _ = (opts, nums_nan(&Value::Null));
 }
 
 fn run_case(case: &Case, strict: bool) -> Report {
     let l = load(case, strict);
-    let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap_or_else(|e| panic!("{}: {e}", case.fixture));
+    let res = treewas(l.snps, l.phen, l.tree, &l.opts)
+        .unwrap_or_else(|e| panic!("{}: {e}", case.fixture));
     let mut rep = Report::default();
-    compare(case, &res, &l.opts, &mut rep);
+    compare(case, &res, &mut rep);
     rep
 }
 
@@ -376,7 +560,12 @@ fn run_cases(filter: impl Fn(&Case) -> bool) {
                 t.elapsed().as_secs_f64(),
                 rep.0.len()
             );
-            for m in rep.0.iter().filter(|m| !m.contains("G0P") && !m.contains("G1P")).take(25) {
+            for m in rep
+                .0
+                .iter()
+                .filter(|m| !m.contains("G0P") && !m.contains("G1P"))
+                .take(25)
+            {
                 eprintln!("      {m}");
             }
             let expect_ok = match case.parity {
@@ -436,7 +625,10 @@ fn pipeline_scores_bit_identical_in_r80_mode() {
             }
         }
     }
-    eprintln!("R80: {total} scores compared, {} not bit-identical", diff.len());
+    eprintln!(
+        "R80: {total} scores compared, {} not bit-identical",
+        diff.len()
+    );
     for d in diff.iter().take(10) {
         eprintln!("   {d}");
     }
@@ -447,22 +639,36 @@ fn pipeline_scores_bit_identical_in_r80_mode() {
 /// the streaming engine builds chunk by chunk) equal R's stored matrices.
 #[test]
 fn pipeline_kept_matrices_match_fixtures() {
-    for case in CASES.iter().filter(|c| c.dataset != "example" && c.parity != Parity::Partial) {
+    for case in CASES
+        .iter()
+        .filter(|c| c.dataset != "example" && c.parity != Parity::Partial)
+    {
         let mut l = load(case, true);
         l.opts.keep_simulated = true;
         l.opts.keep_reconstruction = true;
         let res = treewas(l.snps, l.phen, l.tree, &l.opts).unwrap();
         let fx = fixtures_root().join(case.fixture);
         let want_sim = read_tsv_matrix(&fx.join("sim/snps_sim.tsv.gz")).unwrap();
-        let want_sim = want_sim.select_rows_by_label(res.tree.tip_label.as_slice()).unwrap();
+        let want_sim = want_sim
+            .select_rows_by_label(res.tree.tip_label.as_slice())
+            .unwrap();
         let got_sim = res.snps_sim.as_ref().unwrap();
-        assert_eq!(got_sim.as_slice(), want_sim.as_slice(), "{}: simulated tips", case.fixture);
+        assert_eq!(
+            got_sim.as_slice(),
+            want_sim.as_slice(),
+            "{}: simulated tips",
+            case.fixture
+        );
         let check = |what: &str, got: &treewas::asr::RecMatrix, path: &str| {
             let Some(want) = read_tsv_geno(&fx.join(path)) else {
                 return;
             };
             let w: Vec<f64> = match want {
-                Geno::Bin(m) => m.as_slice().iter().map(|&v| if v == 2 { f64::NAN } else { v as f64 }).collect(),
+                Geno::Bin(m) => m
+                    .as_slice()
+                    .iter()
+                    .map(|&v| if v == 2 { f64::NAN } else { v as f64 })
+                    .collect(),
                 Geno::Frac { data, .. } => data,
             };
             assert_eq!(got.data.len(), w.len(), "{} {what}", case.fixture);
@@ -474,7 +680,15 @@ fn pipeline_kept_matrices_match_fixtures() {
                 );
             }
         };
-        check("snps_rec", res.snps_rec.as_ref().unwrap(), "snps_rec.tsv.gz");
-        check("snps_sim_rec", res.snps_sim_rec.as_ref().unwrap(), "sim/snps_sim_rec.tsv.gz");
+        check(
+            "snps_rec",
+            res.snps_rec.as_ref().unwrap(),
+            "snps_rec.tsv.gz",
+        );
+        check(
+            "snps_sim_rec",
+            res.snps_sim_rec.as_ref().unwrap(),
+            "sim/snps_sim_rec.tsv.gz",
+        );
     }
 }

@@ -143,8 +143,8 @@ fn check(dir: &Path) -> String {
     let gt = int["branch_max_n_mts_gt_l_edge"].as_bool().unwrap();
     if gt {
         // R's own behaviour is invalid here: only check invariants
-        for l in 0..n_snps {
-            assert_eq!(sim.edges(l).len(), n_mts[l] as usize);
+        for (l, &m) in n_mts.iter().enumerate().take(n_snps) {
+            assert_eq!(sim.edges(l).len(), m as usize);
         }
         return format!("{name}: n.mts>l.edge branch, invariants only");
     }
@@ -184,8 +184,8 @@ fn check(dir: &Path) -> String {
                 .collect();
         }
     }
-    for l in 0..n_snps {
-        assert_eq!(sim.edges(l), &expected[l][..], "{name}: edges of locus {l}");
+    for (l, want) in expected.iter().enumerate().take(n_snps) {
+        assert_eq!(sim.edges(l), &want[..], "{name}: edges of locus {l}");
     }
 
     // tip matrices
@@ -200,25 +200,26 @@ fn check(dir: &Path) -> String {
             }
         }
         checked.push_str("raw matrix");
-        if let Some(clean) = read_matrix(&dir.join("snps_clean.tsv")) {
-            if let Some(masked) = read_matrix(&dir.join("sim/snps_sim.tsv")) {
-                let mut m2 = m.clone();
-                // align real rows to simulated rows
-                let order: Vec<usize> = m2
-                    .row_names()
-                    .iter()
-                    .map(|n| clean.row_index(n).expect("clean row"))
-                    .collect();
-                let clean = clean.select_rows(&order).unwrap();
-                apply_na_mask(&mut m2, &clean, 0).unwrap();
-                for r in 0..m2.n_rows() {
-                    let rr = masked.row_index(&m2.row_names()[r]).unwrap();
-                    for j in 0..m2.n_cols() {
-                        assert_eq!(m2.get(r, j), masked.get(rr, j), "{name}: masked ({r},{j})");
-                    }
+        if let (Some(clean), Some(masked)) = (
+            read_matrix(&dir.join("snps_clean.tsv")),
+            read_matrix(&dir.join("sim/snps_sim.tsv")),
+        ) {
+            let mut m2 = m.clone();
+            // align real rows to simulated rows
+            let order: Vec<usize> = m2
+                .row_names()
+                .iter()
+                .map(|n| clean.row_index(n).expect("clean row"))
+                .collect();
+            let clean = clean.select_rows(&order).unwrap();
+            apply_na_mask(&mut m2, &clean, 0).unwrap();
+            for r in 0..m2.n_rows() {
+                let rr = masked.row_index(&m2.row_names()[r]).unwrap();
+                for j in 0..m2.n_cols() {
+                    assert_eq!(m2.get(r, j), masked.get(rr, j), "{name}: masked ({r},{j})");
                 }
-                checked.push_str(" + NA-masked matrix");
             }
+            checked.push_str(" + NA-masked matrix");
         }
     } else if let Some(hex) = read_text(&dir.join("sim/snps_sim_raw.hex")) {
         // example dataset: bit-packed full matrix (4 loci per hex digit)

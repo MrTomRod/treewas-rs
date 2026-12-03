@@ -152,6 +152,10 @@ struct RunArgs {
     /// ambiguous nodes, which R only does for the real loci).
     #[arg(long)]
     consistent_ambiguity: bool,
+    /// Emulate R's treatment of logical/character genotype input (real loci
+    /// reconstructed like simulated ones; see --consistent-ambiguity).
+    #[arg(long)]
+    logical_input: bool,
     /// Keep the numeric phenotype values for >2 levels (R analyses their ranks).
     #[arg(long)]
     keep_numeric_phen: bool,
@@ -294,6 +298,7 @@ fn build_options(a: &RunArgs) -> Result<TreeWasOptions, String> {
         seed: a.seed,
         strict_r: a.strict_r,
         consistent_ambiguity: a.consistent_ambiguity,
+        logical_input: a.logical_input,
         keep_numeric_phen_values: a.keep_numeric_phen,
         pairwise: !a.no_pairwise,
         sum_mode: match a.sum_mode {
@@ -410,7 +415,11 @@ fn write_pairwise(res: &TreeWasResult, out: &OutPaths) -> Result<Vec<PathBuf>, S
     for p in &pw.pairs {
         let path = out.file(&format!("pairwise.{}.tsv", p.name));
         let mut w = tsv(&path)?;
-        let mut head = vec!["locus".to_string(), "index".to_string(), "pw.sig".to_string()];
+        let mut head = vec![
+            "locus".to_string(),
+            "index".to_string(),
+            "pw.sig".to_string(),
+        ];
         for t in &p.tests {
             head.push(format!("{}.score", t.test.name()));
             head.push(format!("{}.p_value", t.test.name()));
@@ -516,6 +525,7 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
             "na_rm": !a.no_na_rm,
             "strict_r": a.strict_r,
             "consistent_ambiguity": a.consistent_ambiguity,
+            "logical_input": a.logical_input,
             "keep_numeric_phen": a.keep_numeric_phen,
             "threads": a.threads,
         },
@@ -547,7 +557,8 @@ fn summary(a: &RunArgs, res: &TreeWasResult, files: &[PathBuf], t_read: f64) -> 
 fn run(a: RunArgs) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let opts = build_options(&a)?;
-    let out = OutPaths::new(&a.out).map_err(|e| format!("cannot create {}: {e}", a.out.display()))?;
+    let out =
+        OutPaths::new(&a.out).map_err(|e| format!("cannot create {}: {e}", a.out.display()))?;
     log::info!("reading input");
     let snps = read_snp_matrix(
         &a.snps,
@@ -603,8 +614,7 @@ fn run(a: RunArgs) -> Result<(), String> {
         })?;
     }
     put("tree.nwk", &|p| {
-        std::fs::write(p, format!("{};\n", treewas::newick::to_newick(&res.tree)))
-            .map_err(werr(p))
+        std::fs::write(p, format!("{};\n", treewas::newick::to_newick(&res.tree))).map_err(werr(p))
     })?;
     if a.write_null {
         put("null_scores.tsv", &|p| write_null(&res, p))?;

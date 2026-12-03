@@ -157,21 +157,38 @@ impl Key {
 /// Collects the (at most two) distinct genotype tokens of a file.
 struct Coder {
     keys: Vec<Key>,
+    /// provisional codes of the tokens `"0"` and `"1"` once seen (fast path:
+    /// real files consist almost only of these and `NA`)
+    fast: [Option<u8>; 2],
 }
 
 impl Coder {
     fn new() -> Coder {
-        Coder { keys: Vec::new() }
+        Coder {
+            keys: Vec::new(),
+            fast: [None; 2],
+        }
     }
 
     /// Provisional code: index of the token in order of first appearance,
     /// or [`NA`].
     fn code(&mut self, tok: &str) -> Result<u8> {
+        let fast_slot = match tok.as_bytes() {
+            b"0" => Some(0usize),
+            b"1" => Some(1usize),
+            _ => None,
+        };
+        if let Some(c) = fast_slot.and_then(|s| self.fast[s]) {
+            return Ok(c);
+        }
         if is_missing_token(tok) {
             return Ok(NA);
         }
         let k = Key::of(tok);
         if let Some(i) = self.keys.iter().position(|x| *x == k) {
+            if let Some(s) = fast_slot {
+                self.fast[s] = Some(i as u8);
+            }
             return Ok(i as u8);
         }
         if self.keys.len() == 2 {
@@ -182,7 +199,11 @@ impl Coder {
             )));
         }
         self.keys.push(k);
-        Ok((self.keys.len() - 1) as u8)
+        let c = (self.keys.len() - 1) as u8;
+        if let Some(s) = fast_slot {
+            self.fast[s] = Some(c);
+        }
+        Ok(c)
     }
 
     /// Final mapping provisional code → 0/1.
@@ -210,18 +231,64 @@ pub fn parse_snp_matrix(
         .delimiter
         .or(delimiter_hint)
         .unwrap_or_else(|| sniff_delimiter(text));
-    let recs = records(text, delim)?;
-    let mut it = recs.into_iter();
-    let header = it
-        .next()
-        .ok_or_else(|| Error::InvalidData("SNP file is empty".into()))?;
-    let body: Vec<Vec<String>> = it.collect();
-    if body.is_empty() {
+    // stream the records (no per-cell allocation: files can have 1e8 cells)
+    let mut rdr = csv::ReaderBuilder::new()
+        .delimiter(delim)
+        .has_headers(false)
+        .flexible(true)
+        .trim(csv::Trim::All)
+        .from_reader(text.as_bytes());
+    let mut rec = csv::ByteRecord::new();
+    let mut next = |rec: &mut csv::ByteRecord| -> Result<bool> {
+        loop {
+            if !rdr.read_byte_record(rec)? {
+                return Ok(false);
+            }
+            if rec.len() == 1 && rec.get(0).is_some_and(|f| f.is_empty()) {
+                continue; // blank line
+            }
+            return Ok(true);
+        }
+    };
+    let utf8 = |b: &[u8]| -> Result<String> {
+        std::str::from_utf8(b)
+            .map(str::to_string)
+            .map_err(|_| Error::InvalidData("SNP file is not valid UTF-8".into()))
+    };
+    if !next(&mut rec)? {
+        return Err(Error::InvalidData("SNP file is empty".into()));
+    }
+    let header: Vec<String> = rec.iter().map(utf8).collect::<Result<_>>()?;
+    let mut coder = Coder::new();
+    let mut row_names: Vec<String> = Vec::new();
+    let mut codes: Vec<u8> = Vec::new();
+    let mut width = 0usize;
+    let mut ln = 1usize;
+    while next(&mut rec)? {
+        ln += 1;
+        if row_names.is_empty() {
+            width = rec.len();
+            codes.reserve(text.len() / 2 / width.max(1) * width.saturating_sub(1));
+        } else if rec.len() != width {
+            return Err(Error::InvalidData(format!(
+                "data row {} has {} fields, expected {}",
+                ln,
+                rec.len(),
+                width
+            )));
+        }
+        row_names.push(utf8(&rec[0])?);
+        for tok in rec.iter().skip(1) {
+            let tok = std::str::from_utf8(tok)
+                .map_err(|_| Error::InvalidData("SNP file is not valid UTF-8".into()))?;
+            codes.push(coder.code(tok)?);
+        }
+    }
+    if row_names.is_empty() {
         return Err(Error::InvalidData(
             "SNP file has a header but no rows".into(),
         ));
     }
-    let width = body[0].len();
     // header names: drop the corner cell unless the header lacks it
     let head_names: Vec<String> = if header.len() == width {
         header[1..].to_vec()
@@ -234,27 +301,8 @@ pub fn parse_snp_matrix(
             width
         )));
     };
-    let n_vals = width - 1;
-    if n_vals == 0 {
+    if width == 1 {
         return Err(Error::InvalidData("SNP file has no data columns".into()));
-    }
-    let mut coder = Coder::new();
-    let mut row_names: Vec<String> = Vec::with_capacity(body.len());
-    // codes stored row-major first (file order)
-    let mut codes: Vec<u8> = Vec::with_capacity(body.len() * n_vals);
-    for (ln, row) in body.iter().enumerate() {
-        if row.len() != width {
-            return Err(Error::InvalidData(format!(
-                "data row {} has {} fields, expected {}",
-                ln + 2,
-                row.len(),
-                width
-            )));
-        }
-        row_names.push(row[0].clone());
-        for tok in &row[1..] {
-            codes.push(coder.code(tok)?);
-        }
     }
     let map = coder.mapping();
     for c in codes.iter_mut() {

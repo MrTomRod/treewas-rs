@@ -161,6 +161,14 @@ pub struct TreeWasOptions {
     /// the simultaneous/subsequent null.  `true` keeps fractional values for
     /// simulated loci too (the consistent treatment; no R parity).
     pub consistent_ambiguity: bool,
+    /// Emulate R's handling of *logical or character* genotype input: the
+    /// driver converts such matrices to logical, so the real loci are then
+    /// coerced like the simulated ones (`as.logical` turns ambiguous ACCTRAN
+    /// states into 1) and the inconsistency described at
+    /// [`Self::consistent_ambiguity`] does not arise.  The readers of
+    /// [`crate::io`] produce `0/1/NA` numbers (R's numeric case), hence the
+    /// default `false`.
+    pub logical_input: bool,
     /// Keep the actual numeric phenotype values for phenotypes with more than
     /// two levels.
     ///
@@ -206,6 +214,7 @@ impl Default for TreeWasOptions {
             seed: None,
             strict_r: false,
             consistent_ambiguity: false,
+            logical_input: false,
             keep_numeric_phen_values: false,
             pairwise: true,
             keep_simulated: false,
@@ -558,9 +567,7 @@ fn treewas_impl(
         }
     };
     if n_sim == 0 {
-        return Err(Error::InvalidArgument(
-            "n_snps_sim must be positive".into(),
-        ));
+        return Err(Error::InvalidArgument("n_snps_sim must be positive".into()));
     }
 
     // ---- 1) null simulation plan
@@ -609,7 +616,9 @@ fn treewas_impl(
     let real_levels = SnpLevels::from_matrix(&prep.snps);
     let recon_real = if need_rec {
         Some(match opts.snps_reconstruction {
-            AsrType::Parsimony => Recon::Acctran(Acctran::new(&prep.tree, real_levels, mode)?),
+            AsrType::Parsimony => Recon::Acctran(
+                Acctran::new(&prep.tree, real_levels, mode)?.logical_output(opts.logical_input),
+            ),
             AsrType::Ml => Recon::Ml(real_levels),
         })
     } else {
@@ -699,24 +708,24 @@ fn treewas_impl(
     let input_levels = prep.phen_input.levels();
     // phenotype of the rows of the contingency table (categorical): tree
     // aligned (default) or input order as in R (strict, if sizes agree)
-    let cat_rows: Vec<Option<usize>> = if opts.strict_r && prep.phen_input.len() == prep.snps.n_rows()
-    {
-        (0..prep.phen_input.len())
-            .map(|i| {
-                prep.phen_input
-                    .raw(i)
-                    .and_then(|r| input_levels.iter().position(|l| l == r))
-            })
-            .collect()
-    } else {
-        (0..prep.phen_aligned.len())
-            .map(|i| {
-                prep.phen_aligned
-                    .raw(i)
-                    .and_then(|r| input_levels.iter().position(|l| l == r))
-            })
-            .collect()
-    };
+    let cat_rows: Vec<Option<usize>> =
+        if opts.strict_r && prep.phen_input.len() == prep.snps.n_rows() {
+            (0..prep.phen_input.len())
+                .map(|i| {
+                    prep.phen_input
+                        .raw(i)
+                        .and_then(|r| input_levels.iter().position(|l| l == r))
+                })
+                .collect()
+        } else {
+            (0..prep.phen_aligned.len())
+                .map(|i| {
+                    prep.phen_aligned
+                        .raw(i)
+                        .and_then(|r| input_levels.iter().position(|l| l == r))
+                })
+                .collect()
+        };
     let names: Vec<String> = prep.snps.col_names().to_vec();
     let mut results: Vec<TestResult> = Vec::new();
     for (ti, &t) in tests.iter().enumerate() {
@@ -729,7 +738,8 @@ fn treewas_impl(
             match prep.kind {
                 PhenKind::Binary => r.table_binary(&prep.snps, &prep.phen_num)?,
                 _ if ctg => {
-                    let c = categorical_counts(&prep.snps, &cat_rows, &input_levels, &r.sig_indices)?;
+                    let c =
+                        categorical_counts(&prep.snps, &cat_rows, &input_levels, &r.sig_indices)?;
                     r.table(SigExtra::Categorical(c))
                 }
                 _ => r.table(SigExtra::None),

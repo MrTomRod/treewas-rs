@@ -152,3 +152,50 @@ fn degenerate_inputs_are_errors_not_panics() {
     };
     assert!(treewas(s2, p2, t2, &o).is_err());
 }
+
+#[test]
+fn chunked_ml_reconstruction_equals_one_shot_reconstruction() {
+    // 20000 simulated loci on a 59-node tree = 3 chunks; the data contain NAs
+    // (third state), so the chunk-independent state set matters
+    let (s, p, t) = load("small_na");
+    let o = TreeWasOptions {
+        n_snps_sim: Some(20000),
+        snps_reconstruction: treewas::asr::AsrType::Ml,
+        snps_sim_reconstruction: treewas::asr::AsrType::Ml,
+        keep_simulated: true,
+        keep_reconstruction: true,
+        ..opts()
+    };
+    let r = treewas(s, p, t, &o).unwrap();
+    assert_eq!(r.n_snps_sim, 20000);
+    let sim = r.snps_sim.as_ref().unwrap();
+    let want = treewas::asr::ml_snps(sim, &r.tree, treewas::asr::TieBreak::First).unwrap();
+    let got = r.snps_sim_rec.as_ref().unwrap();
+    assert_eq!(got.data.len(), want.data.len());
+    for (a, b) in got.data.iter().zip(&want.data) {
+        assert!((a.is_nan() && b.is_nan()) || a == b);
+    }
+    let want = treewas::asr::ml_snps(&r.snps, &r.tree, treewas::asr::TieBreak::First).unwrap();
+    let got = r.snps_rec.as_ref().unwrap();
+    for (a, b) in got.data.iter().zip(&want.data) {
+        assert!((a.is_nan() && b.is_nan()) || a == b);
+    }
+}
+
+#[test]
+fn logical_input_coerces_real_loci_like_simulated_ones() {
+    let (s, p, t) = load("small_na");
+    let a = treewas(s.clone(), p.clone(), t.clone(), &opts()).unwrap();
+    let o = TreeWasOptions {
+        logical_input: true,
+        ..opts()
+    };
+    let b = treewas(s, p, t, &o).unwrap();
+    // simulated scores are unchanged, terminal scores too; the real
+    // reconstruction-based scores see 1 instead of the fractional states
+    assert_eq!(a.tests[1].corr_sim, b.tests[1].corr_sim);
+    assert_eq!(a.tests[0].corr_dat, b.tests[0].corr_dat);
+    assert!(
+        a.tests[1].corr_dat != b.tests[1].corr_dat || a.tests[2].corr_dat != b.tests[2].corr_dat
+    );
+}

@@ -38,7 +38,13 @@ fn small_binary_matches_r_fixture() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("res/");
     cmd("small_binary", &out).assert().success();
-    for f in ["loci.tsv", "significant.tsv", "summary.json", "tree.nwk", "phen_rec.tsv"] {
+    for f in [
+        "loci.tsv",
+        "significant.tsv",
+        "summary.json",
+        "tree.nwk",
+        "phen_rec.tsv",
+    ] {
         assert!(out.join(f).exists(), "{f} missing");
     }
     let s = json(&out.join("summary.json"));
@@ -81,16 +87,30 @@ fn prefix_output_null_scores_and_options() {
     let tmp = tempfile::tempdir().unwrap();
     let prefix = tmp.path().join("run1");
     cmd("small_na", &prefix)
-        .args(["--write-null", "--test", "terminal,subsequent", "--threads", "2"])
+        .args([
+            "--write-null",
+            "--test",
+            "terminal,subsequent",
+            "--threads",
+            "2",
+        ])
         .args(["--p-value-correct", "none", "--snps-reconstruction", "ml"])
         .assert()
         .success();
     let null = std::fs::read_to_string(tmp.path().join("run1.null_scores.tsv")).unwrap();
     assert_eq!(null.lines().count(), 1 + 2950); // 295 loci after cleaning x 10
-    assert!(null.lines().next().unwrap().ends_with("terminal\tsubsequent"));
+    assert!(
+        null.lines()
+            .next()
+            .unwrap()
+            .ends_with("terminal\tsubsequent")
+    );
     let s = json(&tmp.path().join("run1.summary.json"));
     assert_eq!(s["data"]["n_loci"], 295);
-    assert_eq!(s["data"]["removed_individuals"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        s["data"]["removed_individuals"].as_array().unwrap().len(),
+        2
+    );
     assert!(!s["warnings"].as_array().unwrap().is_empty()); // missing phenotype
 }
 
@@ -157,7 +177,15 @@ fn missing_input_file_is_an_error() {
     let tmp = tempfile::tempdir().unwrap();
     Command::cargo_bin("treewas")
         .unwrap()
-        .args(["run", "--snps", "/nonexistent/snps.tsv", "--phen", "p", "--tree", "t"])
+        .args([
+            "run",
+            "--snps",
+            "/nonexistent/snps.tsv",
+            "--phen",
+            "p",
+            "--tree",
+            "t",
+        ])
         .arg("--out")
         .arg(tmp.path())
         .arg("-q")

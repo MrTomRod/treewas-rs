@@ -58,7 +58,10 @@ fn check_labels(tree: &Tree, snps: &SnpMatrix, phen: &Phenotype) -> Result<()> {
     let rows: HashSet<&str> = snps.row_names().iter().map(|s| s.as_str()).collect();
     let phens: HashSet<&str> = phen.names().iter().map(|s| s.as_str()).collect();
     let missing = |a: &[String], b: &HashSet<&str>| -> Vec<String> {
-        a.iter().filter(|x| !b.contains(x.as_str())).cloned().collect()
+        a.iter()
+            .filter(|x| !b.contains(x.as_str()))
+            .cloned()
+            .collect()
     };
     let check = |what: String, miss: Vec<String>| -> Result<()> {
         if miss.is_empty() {
@@ -154,7 +157,10 @@ pub(crate) fn prepare(
     // ---- individuals that are NA at every locus
     let all_na = snps.all_na_rows();
     if !all_na.is_empty() {
-        let labels: Vec<String> = all_na.iter().map(|&i| snps.row_names()[i].clone()).collect();
+        let labels: Vec<String> = all_na
+            .iter()
+            .map(|&i| snps.row_names()[i].clone())
+            .collect();
         notices.push(format!(
             "Removing {} missing individual(s); only NAs in row(s).",
             labels.len()
@@ -291,7 +297,9 @@ fn type_phenotype(
             .collect()
     };
     let numeric_values = |p: &Phenotype| -> Vec<f64> {
-        (0..p.len()).map(|i| p.value(i).unwrap_or(f64::NAN)).collect()
+        (0..p.len())
+            .map(|i| p.value(i).unwrap_or(f64::NAN))
+            .collect()
     };
     let (values, method);
     if n_levs == 2 {
