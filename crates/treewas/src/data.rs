@@ -277,6 +277,10 @@ pub struct Phenotype {
     names: Vec<String>,
     raw: Vec<Option<String>>,
     values: Vec<Option<f64>>,
+    /// Fixed at construction (as in R, where the column type is decided when
+    /// the file is read): subsetting a character vector never turns it
+    /// numeric.
+    numeric: bool,
 }
 
 /// Tokens treated as missing in phenotype and SNP files (case-insensitive
@@ -330,9 +334,16 @@ impl Phenotype {
                 r.as_ref()
                     .and_then(|s| s.parse::<f64>().ok())
                     .filter(|v| !v.is_nan())
+                    .map(|v| v + 0.0) // -0.0 -> 0.0
             })
             .collect();
-        let mut p = Phenotype { names, raw, values };
+        let mut p = Phenotype {
+            names,
+            raw,
+            values,
+            numeric: false,
+        };
+        p.numeric = p.compute_is_numeric();
         // In a numeric column every spelling of a number is the same level
         // (R reads `1`, `1.0` and `1e0` as the number 1 and `-0` as 0), so the
         // text kept for level lookup is the canonical spelling of the value.
@@ -404,7 +415,16 @@ impl Phenotype {
 
     /// `true` if at least one value is present and **all** present values
     /// parse as numbers (R: `is.numeric` after reading a column).
+    ///
+    /// Decided at construction and kept by [`select`](Self::select): as in R,
+    /// dropping the non-numeric individuals of a character column does not
+    /// make it numeric (its levels keep their original spelling).  A
+    /// numeric phenotype without any remaining value is not numeric.
     pub fn is_numeric(&self) -> bool {
+        self.numeric && self.raw.iter().any(Option::is_some)
+    }
+
+    fn compute_is_numeric(&self) -> bool {
         let mut any = false;
         for (r, v) in self.raw.iter().zip(&self.values) {
             if r.is_some() {
@@ -448,6 +468,7 @@ impl Phenotype {
             names: idx.iter().map(|&i| self.names[i].clone()).collect(),
             raw: idx.iter().map(|&i| self.raw[i].clone()).collect(),
             values: idx.iter().map(|&i| self.values[i]).collect(),
+            numeric: self.numeric,
         })
     }
 
@@ -576,5 +597,31 @@ mod tests {
         let p = Phenotype::from_numeric(s(&["a", "b", "c"]), vec![10.0, 2.0, f64::NAN]).unwrap();
         assert_eq!(p.levels(), vec!["2", "10"]);
         assert!(p.is_missing(2));
+    }
+
+    #[test]
+    fn numericness_is_fixed_at_construction() {
+        // R: `c("1","1.0","2","3","foo")[-5]` stays a character vector
+        let raw: Vec<Option<String>> = ["1", "1.0", "2", "3", "foo"]
+            .iter()
+            .map(|x| Some(x.to_string()))
+            .collect();
+        let p = Phenotype::from_strings(s(&["a", "b", "c", "d", "e"]), raw).unwrap();
+        assert!(!p.is_numeric());
+        let q = p.select(&[0, 1, 2, 3]).unwrap();
+        assert!(!q.is_numeric());
+        assert_eq!(q.levels(), ["1", "1.0", "2", "3"]);
+        assert_eq!(q.raw(1), Some("1.0"));
+        // a numeric phenotype stays numeric and canonical
+        let n = Phenotype::from_strings(
+            s(&["a", "b", "c"]),
+            vec![Some("1".into()), Some("1.0".into()), Some("-0".into())],
+        )
+        .unwrap();
+        assert!(n.is_numeric());
+        assert_eq!(n.levels(), ["0", "1"]);
+        assert_eq!(n.value(2).unwrap().to_bits(), 0.0f64.to_bits());
+        assert!(n.select(&[0, 1]).unwrap().is_numeric());
+        assert!(!n.select(&[]).unwrap().is_numeric());
     }
 }

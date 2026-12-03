@@ -154,3 +154,64 @@ fn many_state_phenotype_falls_back_to_parsimony_in_native_mode() {
     let e = run(snps, phen, tree, &o).unwrap_err().to_string();
     assert!(e.contains("200") && e.contains("continuous"), "{e}");
 }
+
+/// Phenotype `1, 1.0, 2, 3, foo` is categorical (R keeps the column
+/// character); dropping `foo` (all-NA genotypes) must not make it numeric
+/// halfway, which used to produce duplicate levels in the pairwise tables.
+#[test]
+fn subsetting_does_not_change_phenotype_type() {
+    use treewas::data::{NA, Phenotype};
+    use treewas::pipeline::{Mode, PhenType, TreeWasOptions, treewas as run};
+    let n = 80usize;
+    let ids: Vec<String> = (0..n).map(|i| format!("t{i}")).collect();
+    let tree = newick::parse(&format!("{};", balanced_newick(&ids, "0.2"))).unwrap();
+    // one clade per phenotype level
+    let spell = ["1", "1.0", "2", "3"];
+    let raw: Vec<Option<String>> = (0..n)
+        .map(|i| {
+            Some(if i == n - 1 {
+                "foo".to_string()
+            } else {
+                spell[i * 4 / n].to_string()
+            })
+        })
+        .collect();
+    let phen = Phenotype::from_strings(ids.clone(), raw).unwrap();
+    let mut x = 88172645463325252u64;
+    let mut data = Vec::new();
+    for _ in 0..n * 10 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        data.push((x >> 40) as u8 & 1);
+    }
+    // loci 0..4 follow the clades (3 = signal in the first two clades)
+    for j in 0..4 {
+        for i in 0..n {
+            data[j * n + i] = u8::from(i * 4 / n == j || (i * 4 / n + j) % 4 == 0);
+        }
+    }
+    // the individual `foo` has no genotypes at all
+    for j in 0..10 {
+        data[j * n + n - 1] = NA;
+    }
+    let cols: Vec<String> = (0..10).map(|j| format!("L{j}")).collect();
+    let snps = SnpMatrix::new(ids, cols, data).unwrap();
+    let o = TreeWasOptions {
+        mode: Mode::Native,
+        phen_type: Some(PhenType::Categorical),
+        n_snps_sim: Some(50),
+        seed: Some(1),
+        ..Default::default()
+    };
+    let r = run(snps, phen, tree, &o).unwrap();
+    let pw = r
+        .pairwise
+        .expect("categorical phenotype has pairwise tests");
+    // four levels (`1` and `1.0` are different strings), six distinct pairs
+    assert_eq!(pw.pairs.len(), 6);
+    let mut names: Vec<String> = pw.pairs.iter().map(|p| p.name.clone()).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 6);
+}
