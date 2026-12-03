@@ -1,0 +1,1 @@
+{"name":"small_binary","notes":["coalescent.sim(n.ind=30, n.snps=300, n.subs=1, n.snps.assoc=5, assoc.prob=100, n.phen.subs=15, seed=11).","Binary numeric phenotype 0/1; snps rows and phen order shuffled relative to tree tips."],"n_individuals":30,"n_loci":300,"snps_assoc":["L0034","L0113","L0144","L0184","L0250"]}

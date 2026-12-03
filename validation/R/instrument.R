@@ -31,7 +31,7 @@ patch_text <- function(txt, anchor, replacement, expect = 1, which = NULL) {
 }
 
 patched_fun <- function(file, fname, patches) {
-  txt <- paste(readLines(file(file.path(REF_R_DIR, file), "r"), warn = FALSE), collapse = "\n")
+  txt <- paste(readLines(file.path(REF_R_DIR, file), warn = FALSE), collapse = "\n")
   for (p in patches) {
     txt <- do.call(patch_text, c(list(txt = txt), p))
   }
@@ -83,7 +83,9 @@ make_patched_asr <- function() {
 # Run `expr_fun()` with patched snp.sim/asr installed in the treeWAS namespace.
 with_instrumentation <- function(expr_fun) {
   ns <- asNamespace("treeWAS")
-  orig <- list(snp.sim = get("snp.sim", envir = ns), asr = get("asr", envir = ns))
+  orig <- list(snp.sim = get("snp.sim", envir = ns), asr = get("asr", envir = ns),
+               get.fitch.n.mts = get("get.fitch.n.mts", envir = ns))
+  .CAP$fitch_out <- NULL; .CAP$fitch_tree_binary <- NULL
   .CAP$asr <- list(); .CAP$snp_sim_calls <- list()
   ps <- make_patched_snp_sim(); pa <- make_patched_asr()
   # wrap snp.sim so that each call's raw output (pre NA-masking) is kept
@@ -96,7 +98,17 @@ with_instrumentation <- function(expr_fun) {
   environment(ps_wrapped) <- list2env(list(ps = ps), parent = ns)
   assignInNamespace("snp.sim", ps_wrapped, ns = "treeWAS")
   assignInNamespace("asr", pa, ns = "treeWAS")
+  # record what get.fitch.n.mts returned (phangorn::fitch resolves multifurcations with
+  # multi2di(), i.e. RANDOMLY, using whatever the RNG state is at that moment)
+  fitch_wrapped <- function(x, tree, snps = NULL) {
+    out <- orig_fitch(x = x, tree = tree, snps = snps)
+    .CAP$fitch_out <- out; .CAP$fitch_tree_binary <- ape::is.binary(tree)
+    out
+  }
+  environment(fitch_wrapped) <- list2env(list(orig_fitch = orig$get.fitch.n.mts), parent = ns)
+  assignInNamespace("get.fitch.n.mts", fitch_wrapped, ns = "treeWAS")
   on.exit({
+    assignInNamespace("get.fitch.n.mts", orig$get.fitch.n.mts, ns = "treeWAS")
     assignInNamespace("snp.sim", orig$snp.sim, ns = "treeWAS")
     assignInNamespace("asr", orig$asr, ns = "treeWAS")
   })

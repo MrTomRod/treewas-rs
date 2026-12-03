@@ -1,0 +1,1 @@
+{"name":"continuous","notes":["coalescent.sim(n.ind=50, n.snps=500, n.snps.assoc=8, seed=55). Continuous phenotype = 1.5*binary + BM(sigma=.3) + N(0,.2), rounded to 6 d.p."],"n_individuals":50,"n_loci":500,"snps_assoc":["L0062","L0163","L0244","L0257","L0332","L0365","L0428","L0474"]}
