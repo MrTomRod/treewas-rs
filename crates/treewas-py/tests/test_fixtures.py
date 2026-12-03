@@ -65,7 +65,11 @@ def test_default_mode(name, extra):
         np.testing.assert_array_equal(t.corr_sim, again.tests[test].corr_sim)
         assert t.threshold == again.tests[test].threshold
     assert res.combined == again.combined
-    if (FIXED / name).is_dir():
+    complete = all(
+        any((FIXED / name / f).exists() for f in (n, n + ".gz"))
+        for n in ("scores.json", "sig.json")
+    )
+    if complete:  # R with the bug-fix patch applied
         _compare(res, name, FIXED)
 
 
