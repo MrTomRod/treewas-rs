@@ -13,7 +13,7 @@ All tables are tab-separated and use `NA` for missing values.
 
 | File | Content |
 |---|---|
-| `loci.tsv` | One row per analysed locus. Columns: `locus`, `index` (1-based position among the analysed loci), then for each test run `<test>.score`, `<test>.p_value`, `<test>.q_value` (only with `--p-value-correct bh` or `by`), `<test>.significant` (`0`/`1`; `abs(score) > threshold`), and `significant_any`. |
+| `loci.tsv` | One row per analysed locus. Columns: `locus`, `index` (1-based position among the analysed loci), then for each test run `<test>.score`, `<test>.p_value`, `<test>.q_value` (only with `--p-value-correct bh` or `by`), `<test>.significant` (`0`/`1`; membership in the test's significant set, i.e. `abs(score) > threshold` up to the native tie tolerance), and `significant_any`. |
 | `significant.tsv` | Loci significant in at least one test (matching R's `write.treeWAS` table). Columns: `name`, `locus`, `score.<test>`, `p.value.<test>`, `q.value.<test>` (only with `--p-value-correct bh` or `by`; `NA` where the locus is not significant in that test), followed by contingency counts: for binary phenotypes `G1P1`, `G0P0`, `G1P0`, `G0P1` (genotype / phenotype); for categorical phenotypes `G0P<level>`, `G1P<level>` per level. |
 | `summary.json` | Version, settings actually used (`mode`, `seed`, `tests`, `poly_threshold`, and the other options), data summary (counts, removed individuals/loci, the `n.subs` distribution, phenotype kind), threshold, minimum p-value and significant loci per test, combined significant loci, pairwise summary, warnings, notices, and the list of files written. |
 | `tree.nwk` | The processed tree (midpoint-rooted if needed, individuals without data removed, negative lengths zeroed, internal nodes named `NODE_<id>`). |

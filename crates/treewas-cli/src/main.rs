@@ -381,12 +381,27 @@ fn write_loci(res: &TreeWasResult, path: &Path) -> Result<(), String> {
     }
     head.push("significant_any".into());
     w.write_record(&head).map_err(werr(path))?;
+    // the per-test significant set (not `|score| > threshold`, which ignores
+    // the native tie tolerance)
+    let flags: Vec<Vec<bool>> = res
+        .tests
+        .iter()
+        .map(|t| {
+            let mut f = vec![false; res.snps.n_cols()];
+            if let Some(s) = &t.sig {
+                for &l in &s.locus {
+                    f[l - 1] = true;
+                }
+            }
+            f
+        })
+        .collect();
     for (j, name) in res.snps.col_names().iter().enumerate() {
         let mut row = vec![name.clone(), (j + 1).to_string()];
         let mut any = false;
-        for t in &res.tests {
+        for (ti, t) in res.tests.iter().enumerate() {
             let s = t.corr_dat[j];
-            let sig = s.abs() > t.threshold;
+            let sig = flags[ti][j];
             any |= sig;
             row.push(fnum(s));
             row.push(fnum(t.p_vals[j]));

@@ -700,3 +700,77 @@ fn parquet_inputs_match_tsv_run_identically() {
         );
     }
 }
+
+/// Finding 2: `loci.tsv` must agree with `summary.json` / `significant.tsv`
+/// at native tie boundaries (score within 1e-10 relative of the threshold).
+#[test]
+fn loci_significant_column_follows_the_significant_set_at_ties() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    std::fs::write(
+        d.join("tree.nwk"),
+        "(((a:1,b:1):1,(c:1,d:1):1):1,((e:1,f:1):1,(g:1,h:1):1):1);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("phen.tsv"),
+        "id\tphen\na\t1\nb\t1\nc\t1\nd\t0.5\ne\t0.50000000004\nf\t0\ng\t0\nh\t0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("snps.tsv"),
+        "id\tL1\tL2\na\t1\t0\nb\t1\t1\nc\t1\t0\nd\t0\t1\ne\t1\t0\nf\t0\t1\ng\t0\t0\nh\t0\t1\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("ns.txt"), "1\n").unwrap();
+    let out = d.join("o/");
+    Command::cargo_bin("treewas")
+        .unwrap()
+        .arg("run")
+        .arg("--snps")
+        .arg(d.join("snps.tsv"))
+        .arg("--phen")
+        .arg(d.join("phen.tsv"))
+        .arg("--tree")
+        .arg(d.join("tree.nwk"))
+        .arg("--n-subs")
+        .arg(d.join("ns.txt"))
+        .args([
+            "--n-snps-sim",
+            "200",
+            "--p-value",
+            "0.01",
+            "--seed",
+            "1",
+            "-q",
+        ])
+        .arg("--out")
+        .arg(&out)
+        .assert()
+        .success();
+    let s = json(&out.join("summary.json"));
+    let loci = std::fs::read_to_string(out.join("loci.tsv")).unwrap();
+    let mut lines = loci.lines();
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
+    for t in ["terminal", "simultaneous", "subsequent"] {
+        let col = head
+            .iter()
+            .position(|h| *h == format!("{t}.significant"))
+            .unwrap();
+        let mut from_loci: Vec<String> = rows
+            .iter()
+            .filter(|r| r[col] == "1")
+            .map(|r| r[0].to_string())
+            .collect();
+        let mut from_summary: Vec<String> = s["tests"][t]["significant_loci"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        from_loci.sort();
+        from_summary.sort();
+        assert_eq!(from_loci, from_summary, "{t}");
+    }
+}

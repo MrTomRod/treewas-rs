@@ -259,14 +259,17 @@ class TreeWasResult:
         """pandas DataFrame with one row per locus.
 
         Columns ``<test>.score``, ``<test>.p_value``, ``<test>.significant``
-        for every test and ``significant_any``.  A locus is significant when
-        ``|score| > threshold``.
+        for every test and ``significant_any``.  The ``.significant`` flags are
+        the loci of each test's :attr:`TestResult.significant` table (which
+        applies the native tie tolerance), as in ``significant.tsv``.
         """
         pd = _pandas()
         data: dict[str, Any] = {}
         any_sig = np.zeros(len(self.locus_names), dtype=bool)
         for n, t in self.tests.items():
-            sig = np.abs(t.corr_dat) > t.threshold
+            sig = np.zeros(len(self.locus_names), dtype=bool)
+            if t.significant is not None:
+                sig[np.asarray(t.significant.locus, dtype=np.int64) - 1] = True
             any_sig |= sig
             data[f"{n}.score"] = t.corr_dat
             data[f"{n}.p_value"] = t.p_values
