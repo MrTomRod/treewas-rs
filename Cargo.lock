@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "treewas"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "csv",
  "flate2",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "treewas-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "treewas-py"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ndarray",
  "numpy",

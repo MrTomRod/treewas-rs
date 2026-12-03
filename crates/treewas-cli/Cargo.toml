@@ -2,6 +2,7 @@
 name = "treewas-cli"
 description = "Command line interface for the treewas crate"
 version.workspace = true
+repository.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
