@@ -188,7 +188,7 @@ fn subsetting_does_not_change_phenotype_type() {
     // loci 0..4 follow the clades (3 = signal in the first two clades)
     for j in 0..4 {
         for i in 0..n {
-            data[j * n + i] = u8::from(i * 4 / n == j || (i * 4 / n + j) % 4 == 0);
+            data[j * n + i] = u8::from(i * 4 / n == j || i * 4 / n + j == 4);
         }
     }
     // the individual `foo` has no genotypes at all
